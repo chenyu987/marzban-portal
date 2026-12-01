@@ -34,6 +34,17 @@ export function setIpNote(note: string | null | undefined, ip: number): string {
   return old.trim() ? `${old.trimEnd()} ${tag}` : tag;
 }
 
+// 老用户的备注 ip=N 从「设备数 + 1」改成「设备数 + 2」（2026-11-22，scripts/ip-plus2.mjs 用）。
+// 返回新的 N；不用改返回 null：没写 ip=、不限（0 / 不限）、或者记了套餐且已经是新值（新代码续期过了）
+export function ipPlus2Target(note: string | null | undefined, planIp: number | null): number | null {
+  const m = /(?:^|\s)ip=(\d+)(?:\s|$)/.exec(note ?? "");
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (n <= 0) return null;
+  if (planIp !== null && planIp > 0 && n >= planIp) return null;
+  return n + 1;
+}
+
 // 微信号转成 Marzban 能用的用户名：只留小写字母、数字、下划线（减号换成下划线），最长 28 位给序号留位置。
 // 转出来不够 3 位就不用，返回 null
 export function wechatUsername(wechat: string | null | undefined): string | null {
@@ -63,15 +74,6 @@ export function nextUsername(customerId: number, existing: string[], wechat?: st
   return base && max === 0 ? base : `${prefix}${max + 1}`;
 }
 
-// 这个套餐该勾哪些 VLESS 入站。all 是 Marzban 上现有的全部 VLESS 入站（GET /api/inbounds）。
-// Pro 全勾；Basic 去掉 proOnly 里的。proOnly 空着表示不分档，返回 undefined：开通时照旧让 Marzban 全勾，续期不动入站
-export function planInbounds(plan: Plan, all: string[], proOnly: string[] | undefined): string[] | undefined {
-  if (!proOnly?.length) return undefined;
-  const tags = plan.pro ? all : all.filter((t) => !proOnly.includes(t));
-  if (!tags.length) throw new Error(`套餐 ${plan.id} 一个 VLESS 入站都分不到，检查 proOnlyInbounds 和 Marzban 上的入站`);
-  return tags;
-}
-
 const dataLimit = (plan: Plan) => (plan.dataGB === null ? 0 : plan.dataGB * GB); // Marzban 里 0 表示不限
 const resetStrategy = (plan: Plan) => (plan.dataGB !== null && plan.dataReset === "month" ? "month" : "no_reset");
 
@@ -80,7 +82,7 @@ const resetStrategy = (plan: Plan) => (plan.dataGB !== null && plan.dataReset ==
 // 整个不写的话，Marzban 0.8.4 的校验不会运行（pydantic 不校验默认值），结果是一个入站都不勾，客人连不上。
 // 不点名具体入站，以后加新的 VLESS 入站，这里不用改，已开的用户也会自动带上。
 // 只开 VLESS，不开 Shadowsocks 等其他协议。
-// 分档时传 vless（planInbounds 算出来的），只勾这些入站
+// 分档时传 vless（lib/tiers.ts 算出来的），只勾这些入站
 export function newUserBody(username: string, plan: Plan, now: number, vless?: string[]) {
   return {
     username,
@@ -95,7 +97,7 @@ export function newUserBody(username: string, plan: Plan, now: number, vless?: s
 }
 
 // 改用户时的入站。Marzban 0.8.4 改用户时不会自动补全入站：没列出来的入站都会被取消勾选，
-// 所以 vless 必须是完整的列表（planInbounds 给的就是）；不分档时不传，入站不动
+// 所以 vless 必须是完整的列表（lib/tiers.ts 给的就是）；不分档时不传，入站不动
 const inboundsField = (vless?: string[]) => (vless ? { inbounds: { vless } } : {});
 
 // 后台「改套餐」用的 PUT /api/user/{username} 请求体：只按新套餐改流量上限、重置方式、设备数（备注里的 ip=N）、档位对应的入站，到期时间不动
@@ -108,7 +110,7 @@ export function changePlanBody(current: { note?: string | null }, plan: Plan, vl
   };
 }
 
-// 续期用的 PUT /api/user/{username} 请求体。流量另外调 reset 接口清零。入站按新套餐的档位改（Basic 续 Pro 就加上 Pro 的节点）
+// 续期用的 PUT /api/user/{username} 请求体。流量另外调 reset 接口清零。入站按新套餐的档位改（见 lib/tiers.ts 的 inboundsFor）
 export function renewUserBody(current: { expire: number | null; note?: string | null }, plan: Plan, now: number, vless?: string[]) {
   return {
     expire: renewedExpire(current.expire, plan.days, now),

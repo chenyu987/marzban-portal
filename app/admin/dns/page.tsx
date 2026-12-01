@@ -7,6 +7,9 @@ import { standbyConfig, standbyIp } from "@/lib/standby-state";
 import { nodeStatusLabel } from "@/lib/admin-users";
 import { db, env, nowSec } from "@/lib/env";
 import { parseProbes, PROBE_STALE } from "@/lib/probe";
+import { failoverMode, failoverSources, readStates, switchHistory } from "@/lib/failover-run";
+import { activeDowns, STANDBY_STALE } from "@/lib/failover";
+import { readLogRows } from "@/lib/log-row";
 import { getT } from "@/lib/lang";
 import AdminHeader from "../AdminHeader";
 import { SwitchForm } from "./DnsControls";
@@ -56,6 +59,8 @@ export default async function DnsPage() {
 
   // 每台备用机：按现在的 DNS 算它应该是什么，再和它最近一次的回报（操作日志 standby.apply）比
   const now = nowSec();
+  // 备用机最后一次来问的时间（standby.heartbeat，30 秒内来过不重写）：超过 2 分钟，自动切换就不会选它
+  const sbBeats = await readLogRows("standby.heartbeat");
   const standbyRows = await Promise.all(
     standbys.map(async (s) => {
       const r = s.ip ? roleFor(s.ip, zones.flatMap((z) => z.records), hosts, inbounds) : null;
@@ -64,12 +69,33 @@ export default async function DnsPage() {
         .bind(s.name)
         .first<{ detail: string | null; at: number }>();
       const ready: Readiness = r && !("error" in r) ? readiness(r.role, report) : "unknown";
-      return { s, r, st: s.node ? nodeStatusLabel(s.node.status, lang) : null, report, ready };
+      return { s, r, st: s.node ? nodeStatusLabel(s.node.status, lang) : null, report, ready, beat: sbBeats.get(s.name)?.at ?? null };
     }),
   );
 
   // 国内检测机：最后一次来报告的时间和当时的情况（probe.heartbeat 那一行），最近几次「连不上 / 恢复」
   const prCfg = parseProbes((env() as unknown as { PROBES?: string }).PROBES);
+  const mode = failoverMode();
+  const sources = await failoverSources(now);
+  // 现在还算数的「连不上」：地址认成节点名（域名 → 指向的 IP → 面板节点；备用机直接是 IP）
+  const allRecords = zones.flatMap((z) => z.records);
+  // 按节点合起来：哪几个来源说它连不上、最早什么时候、现在是不是已经切到别的 IP 了。
+  // 报的就是现在这个 IP、但在域名最后一次改 IP 之前报的（比如修好后切回原 IP），已经作废，不列（和自动切换的判断一样）
+  const { lastSwitch } = await switchHistory(now);
+  const downGroups = new Map<string, { host: string; label: string; current: string; moved: boolean; sources: string[]; since: number }>();
+  for (const s of activeDowns(await readStates(), sources, now)) {
+    const current = allRecords.find((r) => r.name.toLowerCase() === s.host)?.content ?? s.host;
+    const moved = s.ip !== null && s.ip !== current;
+    if (!moved && s.since < (lastSwitch[s.host] ?? 0)) continue;
+    // 名字按报告时的 IP 认（切到备用机以后，域名已经指向备用机了，但连不上的是原来那台）
+    const g = downGroups.get(s.host) ?? { host: s.host, label: nodeByIp.get(s.ip ?? current) ?? s.host, current, moved, sources: [], since: s.since };
+    g.sources.push(s.source);
+    g.since = Math.min(g.since, s.since);
+    if (moved && !g.moved) g.label = nodeByIp.get(s.ip!) ?? s.host;
+    g.moved = g.moved || moved;
+    downGroups.set(s.host, g);
+  }
+  const downs = [...downGroups.values()].map((g) => ({ ...g, sources: g.sources.sort(), all: g.sources.length >= Math.min(2, sources.length) && g.sources.length === sources.length }));
   const probeRows = await Promise.all(
     ("error" in prCfg ? [] : prCfg.probes).map(async (p) => ({
       name: p.name,
@@ -91,8 +117,8 @@ export default async function DnsPage() {
       <h1 className="mt-4 mb-2 text-2xl font-bold">{t("域名切换", "Domain switch")}</h1>
       <p className="mb-4 text-sm text-base-content/60">
         {t(
-          "节点的 Host 地址填域名时，那个节点的 IP 被墙了，在这里把域名改到备用机的 IP，客人不用更新订阅，一般 1～5 分钟内就连到新 IP。备用机要先装好节点、连上面板、跑着同一个入站。只列灰色云朵的 A 记录。",
-          "When a node's Host address is a domain and its IP gets blocked, point the domain at a standby IP here. Customers don't need to update their subscription; clients usually follow within 1-5 minutes. The standby server must already run the node, be connected to the panel and serve the same inbound. Only DNS-only A records are listed.",
+          "节点被墙时，在这里把它的域名改到备用机或新 IP。客人不用更新订阅，1～5 分钟内自己连过去。",
+          "When a node is blocked, point its domain at a standby or a new IP here. Customers don't need to update their subscription; they follow within 1-5 minutes.",
         )}
       </p>
 
@@ -123,6 +149,94 @@ export default async function DnsPage() {
           </div>
         </div>
       )}
+
+      {/* 自动切换的档位（AUTO_FAILOVER），见 docs/block-resilience.md「被墙后的自动切换」 */}
+      {/* 做成一张醒目的卡片：边框和大标签跟着档位变色（开 = 绿、只提醒 = 黄、关 = 灰），有来源报连不上时整块红色提示 */}
+      <div
+        className={`card mb-4 border-2 bg-base-100 shadow-sm ${mode === "on" ? "border-success" : mode === "notify" ? "border-warning" : "border-base-300"}`}
+        data-testid="failover-mode"
+        data-mode={mode}
+      >
+        <div className="card-body gap-3 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-lg font-bold">{t("被墙自动切换", "Auto-failover")}</h2>
+            <span className={`badge badge-lg font-bold ${mode === "on" ? "badge-success" : mode === "notify" ? "badge-warning" : "badge-neutral"}`}>
+              {mode === "on" ? t("● 开：会自动切", "● On: switches automatically") : mode === "notify" ? t("● 只提醒：不改 DNS", "● Notify only: DNS untouched") : t("○ 关", "○ Off")}
+            </span>
+          </div>
+          <p className="text-sm text-base-content/70">
+          {mode === "on"
+            ? t(
+                "下面的检测来源都说某个节点连不上，就自动把它切到空闲的备用机，并发微信通知。切回原节点要在下面手动改。",
+                "When all sources below report a node down, it's switched to a free standby automatically and you get a WeChat notice. Switching back is manual, below.",
+              )
+            : mode === "notify"
+              ? t(
+                  "下面的检测来源都说某个节点连不上时，只发微信提醒「会切到哪台备用机」，不改 DNS，要你在下面手动切。",
+                  "When all sources below report a node down, you only get a WeChat notice saying which standby it would use; DNS is not changed, switch manually below.",
+                )
+              : t(
+                  "检测到连不上只发邮件提醒，不会自动切，要切就在下面手动点。在 Cloudflare 把 AUTO_FAILOVER 设成 notify 或 on 打开。",
+                  "Down reports only send an email; nothing is switched. Switch manually below, or set AUTO_FAILOVER to notify or on in Cloudflare.",
+                )}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="failover-sources">
+            <span className="text-base-content/60">{t("检测来源：", "Sources: ")}</span>
+            {sources.length ? (
+              sources.map((s) => (
+                <span key={s.name} className="badge badge-outline">
+                  {s.name}
+                </span>
+              ))
+            ) : (
+              <span className="text-base-content/60">{t("没有", "none")}</span>
+            )}
+            {sources.length < 2 && <span className="badge badge-error badge-soft">{t("要至少两个才会自动切", "needs at least two to switch automatically")}</span>}
+          </div>
+          {/* 现在还算数的「连不上」（微林的 20 分钟后作废） */}
+          {downs.length === 0 ? (
+            <div role="status" className="alert alert-success alert-soft py-2 text-sm" data-testid="failover-downs">
+              ✓ {t("全部正常：没有节点被报告连不上", "All clear: no node is reported down")}
+            </div>
+          ) : (
+            // 全都已经切到别的 IP（自动切换处理好了）用黄色，还有没切走的用红色
+            <div role="alert" className={`alert py-3 text-sm ${downs.every((d) => d.moved) ? "alert-warning" : "alert-error"}`} data-testid="failover-downs">
+              <div className="flex w-full flex-col gap-2">
+                <p className="font-bold">
+                  ⚠{" "}
+                  {downs.every((d) => d.moved)
+                    ? t(`有 ${downs.length} 个节点连不上，已经切到备用机，客人照常能用`, `${downs.length} node(s) down, already moved to a standby; customers are fine`)
+                    : t(`有 ${downs.length} 个节点被报告连不上`, `${downs.length} node(s) reported down`)}
+                </p>
+                <ul className="flex flex-col gap-1">
+                  {downs.map((d) => (
+                    <li key={d.host} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-bold">{d.label}</span>
+                      <span>
+                        {d.sources.join(t("、", ", "))}
+                        {t(" 说连不上", " report it down")}（{t("最早", "since ")}
+                        {agoText(d.since, now, en)}）
+                      </span>
+                      {d.moved ? (
+                        <span className="badge badge-sm bg-base-100 text-success">
+                          {t("已切到", "moved to ")}
+                          {nodeByIp.get(d.current) ?? d.current}
+                        </span>
+                      ) : d.all ? (
+                        <span className="badge badge-sm bg-base-100 text-error">
+                          {mode === "on" ? t("还没切走：原因看微信或日志", "not moved yet: see WeChat or the log") : t("需要手动切", "switch manually")}
+                        </span>
+                      ) : (
+                        <span className="badge badge-sm bg-base-100 text-base-content/70">{t("只有一条线路报，先观察", "only one line so far, watching")}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
 
       {"error" in prCfg && (
         <div role="alert" className="alert alert-error alert-soft mb-4">
@@ -178,11 +292,11 @@ export default async function DnsPage() {
             <h2 className="font-bold">{t("备用机", "Standby servers")}</h2>
             <p className="text-sm text-base-content/60">
               {t(
-                "节点被墙时，在下面那条记录的「新 IP」里选备用机、点切换。备用机每 15 秒来问一次「有没有域名指向我」，看到了就自动变成那个节点（换入站、转端口），不用登录服务器。用完把记录改回去（或改到新机器），备用机会自动回到待命。一台备用机同时只能顶替一个节点。",
+                "节点被墙时用它临时顶替：自动切换会自己切过来，也可以在下面那条域名后面点「切到备用机」。备用机每 15 秒来问一次「有没有域名指向我」，看到了就自己变成那个节点，不用登录服务器。把域名改回原 IP 或新机器后，它自己回到待命。一台备用机同时只能顶替一个节点。",
                 "When a node is blocked, pick a standby in that record's New IP box and switch. Every 15s the standby asks whether a domain points at it and turns itself into that node (inbound and port forwarding), no login needed. Point the record elsewhere afterwards and the standby goes back to standing by. One standby can serve one node at a time.",
               )}
             </p>
-            {standbyRows.map(({ s, r, st, report, ready }) => (
+            {standbyRows.map(({ s, r, st, report, ready, beat }) => (
               <div key={s.name} className="flex flex-col gap-1 rounded-box border border-base-300 p-3" data-testid="standby">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -197,7 +311,9 @@ export default async function DnsPage() {
                       <span className="text-error">{r.error}</span>
                     ) : (
                       <>
-                        <span className={r.role ? "font-bold text-warning" : "text-base-content/60"}>{t("应该：", "Should be: ") + roleText(r.role, en)}</span>
+                        <span className={r.role ? "font-bold text-warning" : "text-base-content/60"}>
+                          {r.role ? t("现在在", "Now ") + roleText(r.role, en) : t("待命中（没有域名指向它）", "Standing by (no domain points at it)")}
+                        </span>
                         {r.names.length > 0 && <span className="ml-2 text-base-content/60">← {r.names.join(t("、", ", "))}</span>}
                       </>
                     )}
@@ -205,14 +321,32 @@ export default async function DnsPage() {
                 </div>
                 {/* 备用机自己的回报（换角色时写进操作日志）：和「应该」对上了才算真的切好了 */}
                 <div className="text-xs" data-testid="standby-ready" data-state={ready}>
-                  {ready === "ready" && <span className="text-success">✓ {t("已就绪", "Ready")}</span>}
+                  {ready === "ready" && <span className="text-success">✓ {t("已就绪：备用机已经照这个做好了", "Ready: the standby has done this")}</span>}
                   {ready === "waiting" && <span className="text-warning">⏳ {t("等备用机来问（每 15 秒一次），页面会自动刷新", "Waiting for the standby to check in (every 15s); this page refreshes itself")}</span>}
-                  {ready === "error" && <span className="text-error">✗ {t("备用机切换失败，看下面的回报，或者登录备用机看 journalctl -u standby-agent", "The standby failed to switch; see its report below or run journalctl -u standby-agent on it")}</span>}
+                  {ready === "error" && <span className="text-error">✗ {t("备用机没切成功，看后面它报的原因，或者登录备用机看 journalctl -u standby-agent", "The standby failed to switch; see its report or run journalctl -u standby-agent on it")}</span>}
                   {ready === "unknown" && <span className="text-base-content/60">{t("还没收到过备用机的回报：遥控程序装好、第一次换角色后才会有", "No report from the standby yet; it reports after the agent is installed and first changes role")}</span>}
                   {report && (
                     <span className="ml-2 text-base-content/50">
-                      {t("最近回报：", "Last report: ")}
+                      {t("备用机上次报告：", "Its last report: ")}
                       {report.detail}（{agoText(report.at, now, en)}）
+                    </span>
+                  )}
+                </div>
+                {/* 遥控程序每 15 秒来问一次；超过 2 分钟没来，说明它停了或者连不上 portal，自动切换不会选这台 */}
+                <div className="text-xs" data-testid="standby-beat" data-stale={beat === null || now - beat > STANDBY_STALE ? "1" : "0"}>
+                  {beat === null ? (
+                    <span className="text-error">
+                      {t("还没来问过 portal：备用机上 systemctl status standby-agent 看遥控程序在不在跑", "Never checked in: run systemctl status standby-agent on the standby")}
+                    </span>
+                  ) : now - beat > STANDBY_STALE ? (
+                    <span className="text-error">
+                      {t(`上次来问：${agoText(beat, now)}。超过 2 分钟没来，自动切换不会选它；登录备用机看 systemctl status standby-agent`, `Last check-in: ${agoText(beat, now, true)}. Over 2 minutes, so auto-failover won't pick it; check systemctl status standby-agent on the standby`)}
+                    </span>
+                  ) : (
+                    <span className="text-base-content/50">
+                      {t("上次来问：", "Last check-in: ")}
+                      {agoText(beat, now, en)}
+                      {t("（每 15 秒一次，正常）", " (every 15s, OK)")}
                     </span>
                   )}
                 </div>
@@ -259,13 +393,14 @@ export default async function DnsPage() {
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-base-content/60">
                         <span className={r.ttl === 1 || r.ttl > 60 ? "text-warning" : ""}>
-                          TTL {ttlText(r.ttl, en)}
-                          {(r.ttl === 1 || r.ttl > 60) && t("（建议改成 1 分钟，切换才快）", " (set it to 1 min so switches are quick)")}
+                          {t("缓存 ", "TTL ")}
+                          {ttlText(r.ttl, en)}
+                          {(r.ttl === 1 || r.ttl > 60) && t("（建议在 Cloudflare 改成 1 分钟，切换才快）", " (set it to 1 min in Cloudflare so switches are quick)")}
                         </span>
                         <span>
                           {used.length
-                            ? t("用到它的 Host：", "Used by Hosts: ") + used.map((h) => `${h.remark}${h.disabled ? t("（停用）", " (disabled)") : ""}`).join(t("、", ", "))
-                            : t("没有 Host 用它", "No Host uses it")}
+                            ? t("订阅里的节点：", "Subscription node: ") + used.map((h) => `${h.remark}${h.disabled ? t("（停用）", " (disabled)") : ""}`).join(t("、", ", "))
+                            : t("订阅里没有节点用它", "No subscription node uses it")}
                         </span>
                       </div>
                       <SwitchForm zone={z.zone} record={r.id} name={r.name} current={r.content} choices={choices.filter((c) => c.ip !== r.content)} />

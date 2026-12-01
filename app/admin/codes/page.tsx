@@ -89,7 +89,7 @@ export default async function CodesPage({ searchParams }: { searchParams: Promis
       <AdminHeader email={admin.email} />
       <h1 className="mt-4 mb-4 text-2xl font-bold">{t("兑换码", "Redeem codes")}</h1>
       {/* 默认停在第一个 Pro 档位（分档时）：最常发的是它；不分档就是第一个 */}
-      <CreateCodes plans={plans} defaultGroup={site.plans.find((p) => p.pro)?.group} />
+      <CreateCodes plans={plans} defaultGroup={site.plans.find((p) => p.tier === "fast")?.group} />
 
       <h2 className="mt-8 mb-2 text-lg font-bold">{t("兑换码", "Codes")}</h2>
       <FilterBar

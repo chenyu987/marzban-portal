@@ -64,12 +64,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   // 每个订阅现在的套餐（付款时自动记，管理员改套餐也改这里），用来当卡片标题；没记过的老订阅显示「我的订阅」
   const { results: paid } = await db()
     .prepare(
-      `SELECT p.marzban_username, p.plan_id, p.updated_at FROM marzban_users p
+      `SELECT p.marzban_username, p.plan_id, p.updated_at, p.trial_until FROM marzban_users p
        JOIN subscriptions s ON s.marzban_username = p.marzban_username WHERE s.customer_id = ? AND p.plan_id IS NOT NULL`,
     )
     .bind(customer.id)
-    .all<{ marzban_username: string; plan_id: string; updated_at: number }>();
+    .all<{ marzban_username: string; plan_id: string; updated_at: number; trial_until: number | null }>();
   const planOf = new Map(paid.map((o) => [o.marzban_username, o.plan_id]));
+  // 加速试用到什么时候（活动送的，到期自动收回）
+  const trialUntilOf = new Map(paid.filter((o) => o.trial_until).map((o) => [o.marzban_username, o.trial_until as number]));
   // 最近一次付款 / 兑换的时间：剩余天数圆环从这一刻的满圈开始倒数；没记过的按 Marzban 上的创建时间
   const renewedAt = new Map(paid.map((o) => [o.marzban_username, o.updated_at]));
 
@@ -189,7 +191,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         )}
         {subs.map(({ username, code, user, gone, monthUsed }) =>
           user ? (
-            <SubscriptionCard key={username} user={user} code={code} planId={planOf.get(username)} lang={lang} app={app} tz={tz} monthUsed={monthUsed} peak={peak} periodStart={renewedAt.get(username) ?? parseMarzbanTime(user.created_at)} />
+            <SubscriptionCard key={username} user={user} code={code} planId={planOf.get(username)} lang={lang} app={app} tz={tz} monthUsed={monthUsed} peak={peak} periodStart={renewedAt.get(username) ?? parseMarzbanTime(user.created_at)} accelUntil={trialUntilOf.get(username) ?? null} />
           ) : gone ? (
             <GoneCard key={username} username={username} code={code} planId={planOf.get(username)} lang={lang} />
           ) : (
@@ -263,7 +265,7 @@ function SubscriptionId({ code, lang }: { code: string | null; lang: Lang }) {
   );
 }
 
-function SubscriptionCard({ user, code, planId, lang, app, tz, monthUsed, peak, periodStart }: { user: MarzbanUser; code: string | null; planId?: string; lang: Lang; app: ImportApp; tz: string; monthUsed: number | null; peak: number | null; periodStart: number | null }) {
+function SubscriptionCard({ user, code, planId, lang, app, tz, monthUsed, peak, periodStart, accelUntil }: { user: MarzbanUser; code: string | null; planId?: string; lang: Lang; app: ImportApp; tz: string; monthUsed: number | null; peak: number | null; periodStart: number | null; accelUntil: number | null }) {
   const t = makeT(lang);
   const { title, subtitle } = planHeading(planId, lang);
   const status = statusLabel(user.status, lang);
@@ -374,6 +376,19 @@ function SubscriptionCard({ user, code, planId, lang, app, tz, monthUsed, peak, 
               {t("提前续费", "Renew early")}
             </Link>
           )
+        )}
+
+        {/* 加速试用中：多送的加速线路用到几号，到期自动收回；想继续用就升级（下面有升级入口） */}
+        {accelUntil && accelUntil > Math.floor(Date.now() / 1000) && (
+          <div className="alert alert-info alert-soft text-sm" data-testid="accel-trial">
+            <span>
+              🚀{" "}
+              {t(
+                `加速试用中：多送的加速线路可以用到 ${formatExpire(accelUntil, lang, tz)}，之后自动收回，原来套餐的线路不受影响。`,
+                `Acceleration trial: the extra accelerated routes work until ${formatExpire(accelUntil, lang, tz)}, then they're removed. Your plan's routes are unaffected.`,
+              )}
+            </span>
+          </div>
         )}
 
         {/* 能升到更高的档（加设备、换更快的线路）时放一个小入口：到期时间不变，只补差价 */}

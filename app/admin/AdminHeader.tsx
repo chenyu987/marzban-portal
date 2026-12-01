@@ -9,7 +9,7 @@ import CommandPalette from "./CommandPalette";
 import { useT } from "../LangContext";
 import type { T } from "@/lib/i18n";
 
-// 后台导航按用途分三组：日常（订单、客人、Marzban 用户、兑换码）、线路（节点、Host）、记录（日志）。
+// 后台导航按用途分三组：日常（订单、客人、Marzban 用户、兑换码）、线路（节点、分档、Host、域名）、记录（日志）。
 // 当前页高亮；宽屏摆在顶部，太窄时横向滑动不换行；手机上和客人页一样是右上角的整屏菜单（见 MobileMenu.tsx）
 const groups = (t: T): { href: string; label: string }[][] => [
   [
@@ -20,6 +20,7 @@ const groups = (t: T): { href: string; label: string }[][] => [
   ],
   [
     { href: "/admin/nodes", label: t("节点", "Nodes") },
+    { href: "/admin/tiers", label: t("分档", "Tiers") },
     { href: "/admin/hosts", label: "Host" },
     { href: "/admin/dns", label: t("域名", "DNS") },
   ],

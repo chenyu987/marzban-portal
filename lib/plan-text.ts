@@ -24,3 +24,12 @@ export function periodLabel(days: number, lang: Lang): { label: string; per: str
   if (days >= 360 && days <= 370) return { label: t("年付", "Yearly"), per: t("/年", "/yr") };
   return { label: t(`${days} 天`, `${days} days`), per: "" };
 }
+
+// 档位名（标准 / 高速 / 极速 / 管理员）：site.config 的 tierNames 写了用它
+export function tierName(tier: import("@/site.config.example").TierId | "admin", lang: Lang): string {
+  const t = makeT(lang);
+  if (tier === "admin") return t("管理员", "Admin");
+  const custom = site.tierNames?.[tier];
+  if (custom) return pick(custom, lang);
+  return { standard: t("标准", "Standard"), fast: t("高速", "Fast"), premium: t("极速", "Premium") }[tier];
+}

@@ -12,4 +12,11 @@ DNS_ZONES=[{"zone":"example.test","token":"dev"}]
 # 备用机：名字是假 Marzban 里的节点名，token 是本地模拟遥控程序时带的口令
 STANDBYS=[{"name":"备用 1","token":"dev-standby-token-0123456789"}]
 # 国内检测机：本地模拟 ops/scripts/block-probe.py 来报告时带的口令
-PROBES=[{"name":"家里-联通","token":"dev-probe-token-0123456789ab"}]
+PROBES=[{"name":"家里-联通","token":"dev-probe-token-0123456789ab"},{"name":"办公室-电信","token":"dev-probe-token-cdef01234567"}]
+# 微林监测的告警 WebHook 口令：本地模拟时 POST 到 /api/vx/<这一串>
+VX_WEBHOOK=dev-vx-token-0123456789abcdef
+# 微林监测的快照（后台「节点」页右下角）：本地连假 Marzban 里的假微林 MCP，令牌随便写。线上令牌是 Worker secret
+VX_MCP_TOKEN=dev-vx-mcp-token
+VX_MCP_URL=http://localhost:8010/vx-mcp/
+# 被墙后自动切到备用机：off / notify（只推送）/ on（真切）。线上没配 = off；本地切的是假 Cloudflare，开着（e2e 要用）
+AUTO_FAILOVER=on

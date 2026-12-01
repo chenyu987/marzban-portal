@@ -15,10 +15,12 @@ export default function UserForm({
   action,
   username,
   defaults,
+  tiers,
 }: {
   action: (state: FormState, form: FormData) => Promise<FormState>;
   username?: string; // 有就是编辑
   defaults: Defaults;
+  tiers?: { id: string; label: string }[]; // 新建时选档位（开了分档才有）
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
   const editing = !!username;
@@ -49,6 +51,18 @@ export default function UserForm({
               )}
             </span>
             <input name="username" required pattern="[a-z0-9_]{3,32}" placeholder={t("比如客人的微信号", "e.g. the customer's WeChat ID")} className="input input-sm w-full" />
+          </label>
+        )}
+        {!editing && !!tiers?.length && (
+          <label className="flex flex-col gap-1 sm:col-span-2">
+            <span className="text-sm text-base-content/70">{t("档位（决定勾哪些节点，按「分档」页的勾选）", "Tier (decides which nodes, per the Tiers page)")}</span>
+            <select name="tier" defaultValue="fast" className="select select-sm w-full">
+              {tiers.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
           </label>
         )}
         {!editing && (

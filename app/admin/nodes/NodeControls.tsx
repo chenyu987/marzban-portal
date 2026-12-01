@@ -72,7 +72,8 @@ export function NodeForm() {
 }
 
 // lead：放在按钮同一行左边的内容（节点卡片的本月流量条），按钮靠右；修改表单和结果提示在下面
-export function NodeActions({ node, lead }: { node: MarzbanNode; lead?: React.ReactNode }) {
+// trail：放在按钮那一排最右边的东西（微林「图表」按钮）
+export function NodeActions({ node, lead, trail }: { node: MarzbanNode; lead?: React.ReactNode; trail?: React.ReactNode }) {
   const { result, pending, run } = useRun();
   const [editing, setEditing] = useState(false);
   const t = useT();
@@ -82,7 +83,7 @@ export function NodeActions({ node, lead }: { node: MarzbanNode; lead?: React.Re
   return (
     <div className="flex flex-col gap-3">
       {lead}
-      {/* 按钮单独一行，靠左 */}
+      {/* 按钮单独一行，靠左；trail 靠右 */}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn btn-xs" disabled={pending || disabled} onClick={() => run(adminReconnectNode, { id }, () => true)}>
           {t("重连", "Reconnect")}
@@ -115,6 +116,7 @@ export function NodeActions({ node, lead }: { node: MarzbanNode; lead?: React.Re
           {t("删除", "Delete")}
         </button>
         {pending && <span className="loading loading-spinner loading-xs self-center" />}
+        {trail && <span className="ml-auto">{trail}</span>}
       </div>
       {editing && (
         <div ref={setBox} className="flex flex-col gap-2">

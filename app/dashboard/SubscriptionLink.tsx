@@ -22,9 +22,9 @@ export default function SubscriptionLink({ username, url, primary }: { username:
   const t = useT();
   const [shown, setShown] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
-  // 两个 App 认的二维码格式不一样（2026-11-03 真机试过，没有两边通用的），默认给 Shadowrocket；
+  // 两个 App 认的二维码格式不一样（2026-11-03 真机试过，没有两边通用的），默认跟大按钮一样（大按钮是 Shadowrocket 才默认给它）；
   // Hiddify 扫的是和导入按钮一样的 hiddify:// 链接。都带名字，扫进去不显示域名
-  const [forShadowrocket, setForShadowrocket] = useState(true);
+  const [forShadowrocket, setForShadowrocket] = useState(primary === "shadowrocket");
   const [copied, setCopied] = useState(false);
   const main = IMPORTS.find((c) => c.id === primary) ?? IMPORTS[0];
   // 点过大按钮就在下面提示「没打开 App？」：没装 App 时点了什么反应都没有，网页也没法可靠地知道 App 打没打开，所以点过就一直显示

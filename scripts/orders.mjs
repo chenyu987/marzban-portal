@@ -15,7 +15,7 @@ import { formatBytes, formatDate, formatExpire, formatMoney, parseYuan, formatOr
 import { findPlan, newUserBody, nextUsername, renewUserBody } from "../lib/plans.ts";
 import { provisionNew, provisionRenew } from "../lib/provision.ts";
 import { site } from "../site.config.ts";
-import { confirmYes, d1 as d1At, describeUser, fail, marzban, q, tierText } from "./admin.mjs";
+import { confirmYes, d1 as d1At, describeUser, fail, marzban, q, recordTrial, tierOps, tierText } from "./admin.mjs";
 
 const USAGE = `用法:
   npm run orders -- list [到账金额] [--remote]
@@ -205,8 +205,8 @@ if (claimed.length === 0) fail("单的状态刚变了（客人可能取消了）
 // 出错时由 lib/provision.ts 判断 Marzban 到底改没改，和网页兑换码用同一套逻辑
 const result =
   action.kind === "new"
-    ? await provisionNew(mz.ops, action.username, plan, now)
-    : await provisionRenew(mz.ops, action.current, plan, now);
+    ? await provisionNew(tierOps(mz, remote, o.customer_id, now), action.username, plan, now)
+    : await provisionRenew(tierOps(mz, remote, o.customer_id, now), action.current, plan, now);
 if (result.kind === "retry") {
   d1(`UPDATE orders SET status = 'pending' WHERE id = ${id} AND status = 'processing'`);
   fail(`❌ Marzban 没有改动，单退回「等付款」，可以直接重跑：${result.reason}`);
@@ -222,4 +222,5 @@ if (result.kind === "stuck") {
 const u = await mz.getUser(result.username).catch(() => null);
 console.log(`Marzban 已${action.kind === "new" ? "新建" : "续期"} ${result.username}${u ? `：${describeUser(u)}` : ""}`);
 if (result.warning) console.error(`⚠️ ${result.warning}。到面板上手动把 ${result.username} 的流量清零`);
+recordTrial(remote, o.customer_id, result);
 markPaid(result.username, action.kind === "new");

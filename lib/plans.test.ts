@@ -1,23 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../site.config.example";
-import { changePlanBody, findPlan, newUserBody, nextUsername, planInbounds, renewUserBody, renewedExpire, isWechatUsername, setIpNote, upgradeOptions, wechatUsername } from "./plans";
+import { changePlanBody, findPlan, ipPlus2Target, newUserBody, nextUsername, renewUserBody, renewedExpire, isWechatUsername, setIpNote, upgradeOptions, wechatUsername } from "./plans";
 
 const now = 1_800_000_000;
 const plan: Plan = { id: "month", name: "月付", price: 2000, days: 30, dataGB: 100, ip: 3 };
 
-describe("planInbounds", () => {
-  const all = ["VLESS TCP REALITY", "VLESS SEL", "VLESS LAX"];
-  it("Basic 去掉只给 Pro 的入站，Pro 全要", () => {
-    expect(planInbounds(plan, all, ["VLESS LAX"])).toEqual(["VLESS TCP REALITY", "VLESS SEL"]);
-    expect(planInbounds({ ...plan, pro: true }, all, ["VLESS LAX"])).toEqual(all);
-  });
-  it("没配 proOnly 就不分档", () => {
-    expect(planInbounds(plan, all, undefined)).toBeUndefined();
-    expect(planInbounds(plan, all, [])).toBeUndefined();
-  });
-  it("一个入站都分不到时报错，不开一个连不上的用户", () => {
-    expect(() => planInbounds(plan, ["VLESS LAX"], ["VLESS LAX"])).toThrow();
-  });
+describe("入站字段", () => {
   it("改用户的请求体带完整的入站列表；不传就不碰入站", () => {
     expect(changePlanBody({}, plan, ["A", "B"])).toMatchObject({ inbounds: { vless: ["A", "B"] } });
     expect(changePlanBody({}, plan)).not.toHaveProperty("inbounds");
@@ -194,5 +182,24 @@ describe("升级套餐", () => {
 
   it("只剩几个小时也至少收 1 元", () => {
     expect(upgradeOptions(plans, "p3-month", now + 3600, now)[0].price).toBe(100);
+  });
+});
+
+describe("老用户 ip=N 改成设备数 + 2", () => {
+  it("没记套餐的加 1", () => {
+    expect(ipPlus2Target("ip=2", null)).toBe(3);
+    expect(ipPlus2Target("老客户 ip=5 微信", null)).toBe(6);
+  });
+  it("记了套餐、还是旧值的加 1，已经是新值的不动", () => {
+    expect(ipPlus2Target("ip=2", 3)).toBe(3);
+    expect(ipPlus2Target("ip=3", 3)).toBeNull();
+    expect(ipPlus2Target("ip=8", 6)).toBeNull();
+  });
+  it("没写、不限、写错的都不动", () => {
+    expect(ipPlus2Target(null, null)).toBeNull();
+    expect(ipPlus2Target("", 3)).toBeNull();
+    expect(ipPlus2Target("ip=0", null)).toBeNull();
+    expect(ipPlus2Target("ip=不限", null)).toBeNull();
+    expect(ipPlus2Target("vip=2", null)).toBeNull();
   });
 });

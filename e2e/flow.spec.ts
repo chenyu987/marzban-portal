@@ -620,11 +620,12 @@ test("客人从注册到续费、忘记密码，管理员确认订单", CORE, as
   // 登录后首页直接去「我的订阅」
   await page.goto("/");
   await expect(page).toHaveURL(/\/dashboard/);
-  // 安装教程：没有美区 Apple ID 的可以直接复制客服联系方式；底部有常见问题
+  // 安装教程：iPhone 的安装步骤旁边能直接复制客服联系方式，没有美区 Apple ID 的能点进注册教程；底部有常见问题
   await page.goto("/tutorial");
   await page.getByRole("tab", { name: "iPhone" }).check();
-  const appleStep = page.getByRole("listitem").filter({ hasText: "如果没有美区 Apple ID，请联系客服" });
+  const appleStep = page.getByRole("listitem").filter({ hasText: "一次性付费 $2.99" });
   await expect(appleStep.getByRole("button", { name: /复制客服/ }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "看注册教程" })).toHaveAttribute("href", "/tutorial/apple-id");
   await expect(page.getByTestId("tutorial-faq")).toContainText("怎么续费");
   await page.goto("/dashboard");
   // 页面底部有「复制客服邮箱」，客人找客服不用另外去找联系方式
@@ -971,13 +972,13 @@ test("升级套餐：到期时间不变，补剩余天数的差价；余额付�
   await page.goto("/dashboard");
   const username = usernameOf(await page.getByTestId("sub-id").first().innerText());
   const before = await mockMarzban("GET", `/user/${username}`) as { expire: number; note: string };
-  expect(before.note).toContain("ip=2");
+  expect(before.note).toContain("ip=3");
 
   // 订阅卡片上的「升级套餐」→ 列出更高的档，差价 = 月付差 × 剩余天数 ÷ 30：双设备 (58-45)×30/30 = ¥13
   await page.getByRole("link", { name: "升级套餐" }).click();
   await expect(page).toHaveURL(/\/plans\/upgrade\?sub=/);
   await expect(page.getByTestId("upgrade-price")).toHaveText("¥13");
-  // 余额（剩 ¥55）够：直接升级，到期时间不变、设备数变成 3
+  // 余额（剩 ¥55）够：直接升级，到期时间不变、设备数变成 4
   await page.getByRole("button", { name: "用余额付 ¥13 升级" }).click();
   await expect(page).toHaveURL(/\/dashboard\?upgraded=1/);
   await expect(page.getByTestId("upgraded")).toContainText("到期时间不变");
@@ -985,7 +986,7 @@ test("升级套餐：到期时间不变，补剩余天数的差价；余额付�
   await expect(page.getByTestId("balance")).toHaveText("¥42.00");
   const mid = await mockMarzban("GET", `/user/${username}`) as { expire: number; note: string };
   expect(mid.expire).toBe(before.expire);
-  expect(mid.note).toContain("ip=3");
+  expect(mid.note).toContain("ip=4");
   // 套餐记成新的档，订阅页圆环的起点（updated_at）不变
   const planRow = query(`SELECT plan_id FROM marzban_users WHERE marzban_username = '${username}'`)[0];
   expect(planRow.plan_id).toBe("p4-month");
@@ -1004,10 +1005,213 @@ test("升级套餐：到期时间不变，补剩余天数的差价；余额付�
   await expect(page).toHaveURL(/\/dashboard\?upgraded=1/);
   const after = await mockMarzban("GET", `/user/${username}`) as { expire: number; note: string };
   expect(after.expire).toBe(before.expire);
-  expect(after.note).toContain("ip=5");
+  expect(after.note).toContain("ip=6");
   expect(query(`SELECT kind, from_plan_id, amount FROM orders WHERE marzban_username = '${username}' AND method = 'transfer'`)).toEqual([
     { kind: "upgrade", from_plan_id: "p4-month", amount: 1000 },
   ]);
+});
+
+test("节点分档和加速试用：按档勾节点、活动期间付费送几天加速（每次活动每人一次）、到期前提醒、到期自动去掉；推送 / 收回、管理员订阅", CORE, async ({ page, browser }) => {
+  const stamp = Date.now();
+  const adminEmail = `e2e-tiers-${stamp}@example.test`;
+  const adminPassword = "E2eAdmin-123456";
+  const email = `e2e-tiers-c-${stamp}@example.test`;
+  page.on("dialog", (d) => d.accept());
+  run(["admin:create", "--", adminEmail], `${adminPassword}
+${adminPassword}
+`);
+  const ctx = await browser.newContext();
+  const admin = await ctx.newPage();
+  admin.on("dialog", (d) => d.accept());
+  await admin.goto("/admin/login");
+  await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
+  await admin.getByPlaceholder("密码").fill(adminPassword);
+  await admin.getByRole("button", { name: "登录" }).click();
+  await expect(admin).toHaveURL(/\/admin$/);
+  try {
+    // 第一次打开：按 site.config 的 tierSeed 生成，假 Marzban 的三个入站三档都勾
+    await admin.goto("/admin/tiers");
+    await expect(admin.getByLabel("VLESS NODE3 标准")).toBeChecked();
+    // Marzban 上新加一个中转入站：再打开页面时发现它，登记成只有管理员
+    // 照真 Marzban，新入站一加上所有老用户都有了（比如种子用户 alice）
+    await mockMarzban("POST", "/_dev/inbound", { tag: "VLESS RELAY RLY" });
+    expect((await mockMarzban("GET", "/user/alice")).inbounds?.vless).toContain("VLESS RELAY RLY");
+    await admin.reload();
+    await expect(admin.getByTestId("new-tags")).toContainText("VLESS RELAY RLY");
+    // 后台发现后自动从老客人身上去掉：提示条写着还剩几个，「现在处理一批」立刻处理
+    const pendingBar = admin.getByTestId("pending-exclude");
+    await expect(pendingBar).toContainText("正在从老客人身上去掉");
+    // 一批 40 个，e2e 里的老用户可能不止一批：点到提示条消失为止（处理完就不再显示）
+    for (let i = 0; i < 5 && (await pendingBar.count()); i++) {
+      const before = await pendingBar.innerText();
+      await pendingBar.getByRole("button", { name: "现在处理一批" }).click();
+      await expect.poll(async () => ((await pendingBar.count()) ? await pendingBar.innerText() : "")).not.toBe(before);
+      await admin.reload();
+    }
+    await expect(pendingBar).toHaveCount(0);
+    expect((await mockMarzban("GET", "/user/alice")).inbounds?.vless).not.toContain("VLESS RELAY RLY");
+    const relayRow = admin.getByTestId("tier-row").filter({ hasText: "VLESS RELAY RLY" });
+    await expect(relayRow).toContainText("只有管理员");
+    // 标准不给 NODE3，中转只给极速
+    const tiersCard = admin.getByTestId("tiers-section");
+    await admin.getByLabel("VLESS NODE3 标准").uncheck();
+    await admin.getByLabel("VLESS RELAY RLY 极速").check();
+    await tiersCard.getByRole("button", { name: "保存（2 处改动）" }).click();
+    await expect(tiersCard.getByText(/已保存（2 个节点有改动）/)).toBeVisible();
+
+    // 每一档一共几个节点跟着勾选变
+    await expect(admin.getByTestId("tier-total-standard")).toHaveText("2 个节点");
+    await expect(admin.getByTestId("tier-total-premium")).toHaveText("4 个节点");
+
+    // 打开加速试用：送 3 天（「加速试用」标签页）
+    await admin.goto("/admin/tiers?tab=trial");
+    const trialCard = admin.getByTestId("trial-section");
+    // 只列微林中转（直连的 NODE3 不在里面）。没勾节点时不让开始
+    await expect(trialCard.getByTestId("trial-node")).toHaveCount(1);
+    await trialCard.getByRole("button", { name: "开始活动" }).click();
+    await expect(trialCard.getByText("先在上面勾送哪些节点")).toBeVisible();
+    // 勾上中转、保存设置（活动关着，不建试用版），再点「开始活动」：这时自动建它的试用版
+    await trialCard.getByTestId("trial-node").filter({ hasText: "VLESS RELAY RLY" }).locator('input[name="tags"]').check();
+    await trialCard.getByLabel("送几天（1–30）").fill("3");
+    await trialCard.getByRole("button", { name: "保存设置" }).click();
+    await expect(trialCard.getByText("设置已保存")).toBeVisible();
+    await trialCard.getByRole("button", { name: "开始活动" }).click();
+    await expect(trialCard.getByText("活动已开始")).toBeVisible();
+    await expect(trialCard.getByText("新建了 1 个试用版节点")).toBeVisible();
+    await admin.reload();
+    await expect(admin.getByTestId("trial-status")).toHaveText("进行中");
+
+    // 新客人第一次用余额买普通版：标准的节点 + 试用送的中转试用版
+    await register(page, email, "E2eTest-1234");
+    sql(`INSERT INTO balance_entries (customer_id, amount, kind, created_at) SELECT id, 10000, 'adjust', unixepoch() FROM customers WHERE email = '${email}'`);
+    await page.goto("/plans");
+    await page.locator('button[value="p1-month"]').click();
+    await confirmOk(page);
+    await expect(page.getByText("用余额开通成功")).toBeVisible();
+    await page.goto("/dashboard");
+    const username = usernameOf(await page.getByTestId("sub-id").first().innerText());
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2", "VLESS RELAY RLY TRY"]);
+    const row = query(`SELECT trial_inbounds, trial_until FROM marzban_users WHERE marzban_username = '${username}'`)[0];
+    expect(JSON.parse(String(row.trial_inbounds))).toEqual(["VLESS RELAY RLY TRY"]);
+    const until = Number(row.trial_until);
+    expect(Math.abs(until - (Math.floor(Date.now() / 1000) + 3 * 86400))).toBeLessThan(600);
+    // 客人的订阅页上写着加速试用用到几号
+    await page.goto("/dashboard");
+    await expect(page.getByTestId("accel-trial")).toContainText("加速试用中");
+
+    // 同一次活动里再续费：不再送（每次活动每人一次）
+    await page.goto("/plans");
+    await page.locator('button[value="p1-month"]').click();
+    await confirmOk(page);
+    await expect(page.getByText(/开通成功|续期成功/)).toBeVisible();
+    expect(query(`SELECT trial_until FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_until).toBe(until);
+
+    // 到期前一天：发提醒邮件（只发一次），节点还在；到期后去掉送的，只剩标准的
+    expect(query(`SELECT trial_notified FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_notified).toBe(0);
+    expect((await page.request.post(`/api/cron/nodes?now=${until - 60}`)).ok()).toBe(true);
+    expect(query(`SELECT trial_notified FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_notified).toBe(1);
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toHaveLength(3);
+    expect((await page.request.post(`/api/cron/nodes?now=${until + 60}`)).ok()).toBe(true);
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2"]);
+    expect(query(`SELECT trial_until FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_until).toBeNull();
+
+    // 后台把活动关掉再打开 = 新一次活动：这个老客人续费又能拿一次
+    await admin.goto("/admin/tiers?tab=trial");
+    await trialCard.getByRole("button", { name: "结束活动", exact: true }).click();
+    await expect(trialCard.getByText("活动已结束，不再送新的")).toBeVisible();
+    await expect(admin.getByTestId("trial-status")).toHaveText("已关闭");
+    await trialCard.getByRole("button", { name: "开始活动" }).click();
+    await expect(trialCard.getByText("活动已开始")).toBeVisible();
+    await page.goto("/plans");
+    await page.locator('button[value="p1-month"]').click();
+    await confirmOk(page);
+    await expect(page.getByText(/续期成功/)).toBeVisible();
+    expect(JSON.parse(String(query(`SELECT trial_inbounds FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_inbounds))).toEqual(["VLESS RELAY RLY TRY"]);
+    // 收回这次送的，后面的推送测试从只有标准节点开始
+    const until2 = Number(query(`SELECT trial_until FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_until);
+    expect((await page.request.post(`/api/cron/nodes?now=${until2 + 60}`)).ok()).toBe(true);
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2"]);
+
+    // 节点管理 → 推送节点：① 节点选择（中转）② 点「标准」档、搜到他、勾上 ③ 点「推送」弹确认框，再确定
+    await admin.goto("/admin/tiers?tab=nodes");
+    const push = admin.getByTestId("push-section");
+    await expect(push.getByRole("button", { name: "推送", exact: true })).toBeDisabled();
+    await expect(push.getByText("先在第 1 步选节点")).toBeVisible();
+    await push.getByTestId("push-tags").locator("label").filter({ hasText: "VLESS RELAY RLY" }).click();
+    await expect(push.getByText("先在第 2 步选客人")).toBeVisible();
+    await push.getByRole("tab", { name: /^标准/ }).click();
+    await push.getByLabel("搜订阅").fill(username);
+    await push.getByTestId("push-subs").getByLabel(username, { exact: true }).check();
+    await expect(push.getByTestId("push-picked")).toContainText("已选 1 个客人");
+    await expect(push.getByTestId("push-summary")).toContainText("把 VLESS RELAY RLY 推送给选中的 1 个客人");
+    // 点「推送」先弹确认框，列出会给谁加上什么
+    await push.getByRole("button", { name: "推送", exact: true }).click();
+    await expect(admin.getByTestId("confirm-changes")).toBeVisible();
+    await expect(admin.getByTestId("push-preview")).toContainText(username);
+    await expect(admin.getByTestId("push-preview")).toContainText("+VLESS RELAY RLY");
+    await push.getByRole("button", { name: "确定推送（1 个客人）" }).click();
+    await expect(push.getByText("已推送给 1 个客人")).toBeVisible();
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toContain("VLESS RELAY RLY");
+
+    // 再选中转：他已经有了，标「已拥有此节点」，勾不了
+    await admin.reload();
+    await push.getByTestId("push-tags").locator("label").filter({ hasText: "VLESS RELAY RLY" }).click();
+    await push.getByLabel("搜订阅").fill(username);
+    const ownedRow = push.getByTestId("push-subs").locator("li").filter({ hasText: username });
+    await expect(ownedRow).toContainText("已拥有此节点");
+    await expect(ownedRow.getByLabel(username, { exact: true })).toBeDisabled();
+
+    // 收回节点：从客人出发，列出身上有单独推送节点的客人（他是标准档，中转是单独给的），勾他的中转 → 先看看 → 确定收回
+    await push.getByRole("tab", { name: "收回节点" }).click();
+    const pull = admin.getByTestId("pull-panel");
+    await pull.getByLabel("搜订阅").fill(username);
+    await pull.getByTestId("pull-subs").locator("label").filter({ hasText: "VLESS RELAY RLY" }).click();
+    await expect(pull.getByTestId("pull-picked")).toContainText("已选 1 个客人、1 个节点");
+    await pull.getByRole("button", { name: "收回", exact: true }).click();
+    await expect(pull.getByTestId("push-preview")).toContainText("−VLESS RELAY RLY");
+    await pull.getByRole("button", { name: "确定收回（1 个客人）" }).click();
+    await expect(pull.getByText("已从 1 个客人收回")).toBeVisible();
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2"]);
+
+    // 管理员订阅：打开就全部节点；关掉退回标准
+    await admin.goto(`/admin/users/${username}`);
+    const tierCard = admin.getByTestId("tier-card");
+    await expect(tierCard).toContainText("标准");
+    // 开关等服务器改好才变，所以用 click 不用 check
+    await tierCard.getByLabel("管理员订阅").click();
+    await expect(tierCard.getByText("已设成管理员订阅")).toBeVisible();
+    await expect(tierCard.getByLabel("管理员订阅")).toBeChecked();
+    // 管理员订阅是全部节点，包括加速试用自动建的试用版（能看到试用客人看到的样子）
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2", "VLESS NODE3", "VLESS RELAY RLY", "VLESS RELAY RLY TRY"]);
+    // 管理员订阅续期也是全部节点
+    await page.goto("/plans");
+    await page.locator('button[value="p1-month"]').click();
+    await confirmOk(page);
+    await expect(page.getByText(/开通成功|续期成功/)).toBeVisible();
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toHaveLength(5);
+    await tierCard.getByLabel("管理员订阅").click();
+    await expect(tierCard.getByText("已取消管理员")).toBeVisible();
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2"]);
+    // 「分档」页底下也能设管理员订阅：填订阅名 → 设成管理员 → 列表里出现；再取消
+    await admin.goto("/admin/tiers");
+    const adminSubs = admin.getByTestId("admin-subs");
+    await adminSubs.getByLabel("要设成管理员的订阅").fill(username);
+    await adminSubs.getByRole("button", { name: "设成管理员" }).click();
+    await expect(adminSubs.getByText("已设成管理员订阅")).toBeVisible();
+    await expect(adminSubs.getByRole("link", { name: username })).toBeVisible();
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toHaveLength(5);
+    await adminSubs.locator("li").filter({ hasText: username }).getByRole("button", { name: "取消管理员" }).click();
+    await expect(adminSubs.getByText("已取消管理员")).toBeVisible();
+    await expect(adminSubs.getByRole("link", { name: username })).toHaveCount(0);
+    expect((await mockMarzban("GET", `/user/${username}`)).inbounds?.vless).toEqual(["VLESS TCP REALITY", "VLESS NODE2"]);
+    expect(query(`SELECT action FROM admin_logs WHERE admin_email = '${adminEmail}' ORDER BY id`).map((r) => r.action)).toEqual(
+      expect.arrayContaining(["tiers.save", "trial.save", "tiers.push", "tiers.pull", "user.admin_on", "user.admin_off"]),
+    );
+  } finally {
+    // 别的测试按默认的分档跑：清掉这里改的设置（下次用时按 tierSeed 重新生成，试用是关的）
+    sql("DELETE FROM settings");
+    await ctx.close();
+  }
 });
 
 test("管理后台：登录、确认和取消订单、客人管理、兑换码、日志", CORE, async ({ page, browser }) => {
@@ -1299,7 +1503,7 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   // 改完页面刷新出新套餐、转圈停下（线上出过：提示出来了，按钮旁边一直转圈、上面还写没记套餐）
   await expect(planCard).not.toContainText("没记套餐");
   await expect(planCard.locator(".loading")).toHaveCount(0);
-  expect(await mockMarzban("GET", `/user/${mzUser}`)).toMatchObject({ data_limit: null, note: "ip=2", expire: expireBefore });
+  expect(await mockMarzban("GET", `/user/${mzUser}`)).toMatchObject({ data_limit: null, note: "ip=3", expire: expireBefore });
   await page.goto("/dashboard");
   await expect(page.locator(".card", { hasText: usernameCode(mzUser) }).locator(".card-title")).toHaveText("高速版");
 
@@ -1542,4 +1746,265 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await admin.getByRole("button", { name: "登录" }).click();
   await expect(admin).toHaveURL(/\/admin$/);
   await ctx.close();
+});
+
+// 后台「节点」页的微林监测：定时任务从假微林 MCP 取快照（东京好、大阪联通丢包多、一条加速线路），节点卡片右下角按 IP 对上显示；
+// 假微林出错时保留上次的数据、标题旁提醒。最后把假微林恢复、清掉快照
+test("后台节点页：每个节点右下角显示微林监测，对不上节点的放在下面；微林取不到时保留上次的数据并提醒", async ({ request, browser }) => {
+  const vxFail = async (on: boolean) => expect((await fetch(`http://localhost:8010/vx-mcp/fail?on=${on ? 1 : 0}`, { method: "POST" })).ok).toBe(true);
+  const cleanup = () => sql("DELETE FROM settings WHERE key = 'vx_monitors'");
+  cleanup();
+  await vxFail(false);
+  const ctx = await browser.newContext();
+  try {
+    expect(await (await request.post("/api/cron/nodes")).json()).toMatchObject({ vx: { count: 6 } });
+
+    const stamp = Date.now();
+    const adminEmail = `e2e-vx-admin-${stamp}@example.test`;
+    const adminPassword = "E2eAdmin-123456";
+    run(["admin:create", "--", adminEmail], `${adminPassword}\n${adminPassword}\n`);
+    const admin = await ctx.newPage();
+    await admin.goto("/admin/login");
+    await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
+    await admin.getByPlaceholder("密码").fill(adminPassword);
+    await admin.getByRole("button", { name: "登录" }).click();
+    await expect(admin).toHaveURL(/\/admin$/);
+
+    await admin.goto("/admin/nodes");
+    await expect(admin.getByTestId("vx-status")).toHaveAttribute("data-state", "ok");
+    await expect(admin.getByTestId("vx-status")).toContainText("微林监测 · 刚刚");
+    // 东京两条线路都好：电信排前面
+    const tokyo = admin.getByTestId("node").filter({ hasText: "东京" }).getByTestId("vx");
+    await expect(tokyo.locator("[data-level]")).toHaveText(["电信 180ms · 0%", "联通 190ms · 2%"]);
+    await expect(tokyo.locator('[data-level="ok"]')).toHaveCount(2);
+    // 大阪：电信 8% 黄、联通 30% 红；24 格色块里有一格是联通「无」
+    const osaka = admin.getByTestId("node").filter({ hasText: "大阪" }).getByTestId("vx");
+    await expect(osaka.locator('[data-level="warn"]')).toHaveText("电信 270ms · 8%");
+    await expect(osaka.locator('[data-level="bad"]')).toHaveText("联通 360ms · 30%");
+    await expect(osaka.locator('[title*="联通 无"]')).toHaveCount(1);
+    // 备用 1 没有监测，不显示
+    await expect(admin.getByTestId("node").filter({ hasText: "备用 1" }).getByTestId("vx")).toHaveCount(0);
+    // 加速线路对不上任何节点，放在下面
+    const others = admin.getByTestId("vx-others").getByTestId("vx-group");
+    await expect(others).toHaveCount(1);
+    await expect(others).toContainText("加速大阪");
+    await expect(others).toContainText("relay.example.test:6005");
+    await expect(others.locator('[data-level="ok"]')).toHaveCount(2);
+
+    // 微林连不上：保留上次的数据，标题旁提醒
+    await vxFail(true);
+    expect(await (await request.post("/api/cron/nodes")).json()).toMatchObject({ vx: { error: expect.stringContaining("502") } });
+    await admin.reload();
+    await expect(admin.getByTestId("vx-status")).toHaveAttribute("data-state", "error");
+    await expect(admin.getByTestId("vx-status")).toContainText("最近一次没取到");
+    await expect(tokyo.locator("[data-level]")).toHaveText(["电信 180ms · 0%", "联通 190ms · 2%"]);
+    // 恢复后又是好的
+    await vxFail(false);
+    expect(await (await request.post("/api/cron/nodes")).json()).toMatchObject({ vx: { count: 6 } });
+    await admin.reload();
+    await expect(admin.getByTestId("vx-status")).toHaveAttribute("data-state", "ok");
+  } finally {
+    await ctx.close();
+    await vxFail(false);
+    cleanup();
+  }
+});
+
+// 被墙后自动切换（docs/block-resilience.md）：微林的电信、联通都报大阪丢包 → 域名自动切到备用机 → 备用机来问时拿到角色 → 后台「域名」页看得到。
+// 用的是假 Marzban 里的假 Cloudflare（n2.example.test 指向大阪，备用 1 是备用机）；最后把 DNS 改回去、清掉这条测试留下的记录
+test("被墙后自动切换：微林两条线路都报丢包，域名自动切到备用机", async ({ request, browser }) => {
+  const vars = readFileSync(".dev.vars", "utf8");
+  const vxToken = /^VX_WEBHOOK\s*=\s*(.+)$/m.exec(vars)![1].trim();
+  const standbyToken = (JSON.parse(/^STANDBYS\s*=\s*(.+)$/m.exec(vars)![1]) as { token: string }[])[0].token;
+  const docIp = (n: number) => ["203", "0", "113", n].join(".");
+  const cf = async (method: string, body?: object) => {
+    const res = await fetch(`http://localhost:8010/cf/zones/zone-example-test/dns_records${method === "PATCH" ? "/rec2" : ""}`, {
+      method,
+      headers: { authorization: "Bearer dev", "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    expect(res.ok).toBe(true);
+    return (await res.json()) as { result: { name: string; content: string }[] };
+  };
+  const osaka = async () => (await cf("GET")).result.find((r) => r.name === "n2.example.test")!.content;
+  // 上次跑剩下的状态（24 小时限速、去重、锁）会影响这次，先清掉
+  const cleanup = () =>
+    sql(
+      "DELETE FROM admin_logs WHERE action IN ('probe.state', 'standby.heartbeat', 'failover.lock', 'failover.notice', 'vx.alert') OR (action = 'dns.switch' AND admin_email = '自动切换')",
+    );
+  cleanup();
+  await cf("PATCH", { content: docIp(20) });
+  try {
+    // 口令不对 404；微林建告警时的 ping 回 ok
+    expect((await request.post(`/api/vx/wrong-token-${"x".repeat(24)}`, { form: { action: "ping" } })).status()).toBe(404);
+    expect(await (await request.post(`/api/vx/${vxToken}`, { form: { action: "ping" } })).text()).toBe("ok");
+    // 备用机先来问一次（在线、待命）
+    const ask = () => request.post("/api/standby", { headers: { authorization: `Bearer ${standbyToken}` }, data: {} });
+    expect(await (await ask()).json()).toMatchObject({ role: null });
+
+    const alert = (line: string, rule = "Ping 丢包率 大于 80 %") =>
+      request.post(`/api/vx/${vxToken}`, { form: { addr: "n2.example.test:444", name: `大阪-${line}`, rule, status: "happen", time: "2026-11-19 04:10:00", values: "100" } });
+    // 延迟告警不算连不上；只有一条线路报也不切
+    await alert("联通", "Ping 平均值 大于 10 ms");
+    await alert("联通");
+    expect(await osaka()).toBe(docIp(20));
+    // 另一条线路也报了 → 切到备用机
+    await alert("电信");
+    expect(await osaka()).toBe(docIp(30));
+    expect(await (await ask()).json()).toMatchObject({ role: { inbound: "VLESS NODE2" } });
+    expect(query("SELECT detail FROM admin_logs WHERE action = 'dns.switch' AND admin_email = '自动切换'")).toEqual([
+      { detail: `${docIp(20)} → ${docIp(30)}（备用机 备用 1，顶替 VLESS NODE2（444））｜微林-电信、微林-联通 都连不上` },
+    ]);
+    // 再来告警也不会再切一次（已经在备用机上了）
+    await alert("电信");
+    expect(query("SELECT COUNT(*) AS n FROM admin_logs WHERE action = 'dns.switch' AND admin_email = '自动切换'")).toEqual([{ n: 1 }]);
+
+    // 后台「域名」页：档位、来源、谁在报连不上（按报告时的 IP 认出是大阪，标「已切走」）
+    const stamp = Date.now();
+    const adminEmail = `e2e-failover-admin-${stamp}@example.test`;
+    const adminPassword = "E2eAdmin-123456";
+    run(["admin:create", "--", adminEmail], `${adminPassword}\n${adminPassword}\n`);
+    const ctx = await browser.newContext();
+    const admin = await ctx.newPage();
+    await admin.goto("/admin/login");
+    await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
+    await admin.getByPlaceholder("密码").fill(adminPassword);
+    await admin.getByRole("button", { name: "登录" }).click();
+    await expect(admin).toHaveURL(/\/admin$/);
+    await admin.goto("/admin/dns");
+    await expect(admin.getByTestId("failover-mode")).toHaveAttribute("data-mode", "on");
+    await expect(admin.getByTestId("failover-sources")).toContainText("微林-电信");
+    await expect(admin.getByTestId("failover-sources")).toContainText("微林-联通");
+    // 按节点合起来显示：大阪，两条线路都报了，已经切到备用机
+    await expect(admin.getByTestId("failover-downs")).toContainText("大阪");
+    await expect(admin.getByTestId("failover-downs")).toContainText("微林-电信、微林-联通 说连不上");
+    await expect(admin.getByTestId("failover-downs")).toContainText("已切到备用 1");
+    await ctx.close();
+  } finally {
+    await cf("PATCH", { content: docIp(20) });
+    cleanup();
+  }
+});
+test("加速试用的试用版节点：勾中转、开始活动时自动建试用版（先停用，从老客人身上去掉后启用），客人买标准版拿到的是试用版；应急结束并收回；活动结束没人试用后自动停用试用版、到结束时间自动关", CORE, async ({ page, browser }) => {
+  const stamp = Date.now();
+  const adminEmail = `e2e-trialcopy-${stamp}@example.test`;
+  const adminPassword = "E2eAdmin-123456";
+  const email = `e2e-trialcopy-c-${stamp}@example.test`;
+  page.on("dialog", (d) => d.accept());
+  run(["admin:create", "--", adminEmail], `${adminPassword}\n${adminPassword}\n`);
+  const ctx = await browser.newContext();
+  const admin = await ctx.newPage();
+  admin.on("dialog", (d) => d.accept());
+  await admin.goto("/admin/login");
+  await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
+  await admin.getByPlaceholder("密码").fill(adminPassword);
+  await admin.getByRole("button", { name: "登录" }).click();
+  await expect(admin).toHaveURL(/\/admin$/);
+  type Hosts = Record<string, { remark: string; address: string; port: number | null; is_disabled: boolean }[]>;
+  const hosts = async () => (await mockMarzban("GET", "/hosts")) as unknown as Hosts;
+  const restarts = async () => ((await mockMarzban("GET", "/_dev/core-restarts")) as unknown as { restarts: number }).restarts;
+  const RLY = "VLESS NODE2 RLY";
+  const TRY = "VLESS NODE2 RLY TRY";
+  try {
+    // 中转入站：和 NODE2 同一个伪装网站（假 Marzban 的核心配置按 tag 去掉 RLY 算），Host 是微林入口
+    await admin.goto("/admin/tiers");
+    await mockMarzban("POST", "/_dev/inbound", { tag: RLY });
+    await mockMarzban("PUT", "/hosts", {
+      [RLY]: [{ remark: `⚡${site.brand} 🇯🇵 大阪极速`, address: "relay.example.test", port: 6005, sni: null, host: null, path: null, security: "inbound_default", is_disabled: false }],
+    });
+    await admin.reload();
+    // 定时任务一次处理 40 个订阅，e2e 里的订阅可能不止一批：多跑几次
+    const cronRuns = async (n = 5) => {
+      for (let i = 0; i < n; i++) expect((await page.request.post("/api/cron/nodes")).ok()).toBe(true);
+    };
+    await cronRuns();
+
+    // 「加速试用」里列出中转节点，写着保存后会建试用版、试用版叫什么
+    await admin.goto("/admin/tiers?tab=trial");
+    const card = admin.getByTestId("trial-section");
+    const relay = card.getByTestId("trial-node").filter({ hasText: RLY });
+    await expect(relay).toContainText("活动开始时自动建一个试用版");
+    await expect(relay).toContainText("🎁试用 🇯🇵 大阪极速｜用户名");
+    // 只送这个中转：保存设置（活动关着，还不建），点「开始活动」才建
+    for (const box of await card.locator('input[name="tags"]:checked').all()) await box.uncheck();
+    await relay.locator('input[name="tags"]').check();
+    const before = await restarts();
+    await card.getByRole("button", { name: "保存设置" }).click();
+    await expect(card.getByText("设置已保存")).toBeVisible();
+    expect(await restarts()).toBe(before);
+    await card.getByRole("button", { name: "开始活动" }).click();
+    await expect(card.getByText("新建了 1 个试用版节点")).toBeVisible();
+    // 核心配置改了一次（Xray 重启一次）；试用版 Host 照抄中转的地址，备注换成试用，先停用；原来的中转 Host 不动
+    expect(await restarts()).toBe(before + 1);
+    let h = await hosts();
+    expect(h[TRY]).toEqual([expect.objectContaining({ remark: "🎁试用 🇯🇵 大阪极速｜{USERNAME}", address: "relay.example.test", port: 6005, is_disabled: true })]);
+    expect(h[RLY][0]).toMatchObject({ remark: `⚡${site.brand} 🇯🇵 大阪极速`, is_disabled: false });
+    // 分档表里不列试用版
+    await admin.goto("/admin/tiers");
+    await expect(admin.getByTestId("tier-row").filter({ hasText: TRY })).toHaveCount(0);
+    // 定时任务把试用版从老客人身上去掉（Marzban 新入站默认给所有人），去完启用 Host
+    expect((await mockMarzban("GET", "/user/alice")).inbounds?.vless).toContain(TRY);
+    await cronRuns();
+    expect((await mockMarzban("GET", "/user/alice")).inbounds?.vless).not.toContain(TRY);
+    h = await hosts();
+    expect(h[TRY][0].is_disabled).toBe(false);
+    await admin.goto("/admin/tiers?tab=trial");
+    await expect(relay).toContainText("试用版已启用");
+    // 开着再保存一次设置不再改核心配置
+    await card.getByRole("button", { name: "保存设置" }).click();
+    await expect(card.getByText("设置已保存")).toBeVisible();
+    expect(await restarts()).toBe(before + 1);
+
+    // 新客人买标准版：送的是试用版，不是中转原节点
+    await register(page, email, "E2eTest-1234");
+    sql(`INSERT INTO balance_entries (customer_id, amount, kind, created_at) SELECT id, 10000, 'adjust', unixepoch() FROM customers WHERE email = '${email}'`);
+    await page.goto("/plans");
+    await page.locator('button[value="p1-month"]').click();
+    await confirmOk(page);
+    await expect(page.getByText("用余额开通成功")).toBeVisible();
+    await page.goto("/dashboard");
+    const username = usernameOf(await page.getByTestId("sub-id").first().innerText());
+    const vless = (await mockMarzban("GET", `/user/${username}`)).inbounds?.vless ?? [];
+    expect(vless).toContain(TRY);
+    expect(vless).not.toContain(RLY);
+    const row = query(`SELECT trial_inbounds, trial_until FROM marzban_users WHERE marzban_username = '${username}'`)[0];
+    expect(JSON.parse(String(row.trial_inbounds))).toEqual([TRY]);
+    // 应急中断：「结束并收回已送的」→ 活动关掉，正在试用的马上收回（不用等到期），自己套餐的节点还在
+    await admin.goto("/admin/tiers?tab=trial");
+    await card.getByRole("button", { name: "结束并收回已送的" }).click();
+    await expect(card.getByText(/活动已结束，已收回全部 1 个试用/)).toBeVisible();
+    const after = (await mockMarzban("GET", `/user/${username}`)).inbounds?.vless ?? [];
+    expect(after).not.toContain(TRY);
+    expect(after).toContain("VLESS TCP REALITY");
+    expect(query(`SELECT trial_until FROM marzban_users WHERE marzban_username = '${username}'`)[0].trial_until).toBeNull();
+    await expect(admin.getByTestId("trial-status")).toHaveText("已关闭");
+    // 关着时没有结束按钮，只有开始
+    await expect(card.getByRole("button", { name: "结束活动", exact: true })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "开始活动" })).toBeVisible();
+
+    // 活动关了、也没人在试用了：定时任务停用试用版 Host（管理员订阅里也不再显示），页面写着已停用
+    await cronRuns(1);
+    expect((await hosts())[TRY][0].is_disabled).toBe(true);
+    expect((await hosts())[RLY][0].is_disabled).toBe(false);
+    await admin.reload();
+    await expect(relay).toContainText("已自动停用");
+    // 再开始活动：不重建、Xray 不重启，定时任务直接重新启用
+    const restarted = await restarts();
+    await card.getByRole("button", { name: "开始活动" }).click();
+    await expect(card.getByText("活动已开始")).toBeVisible();
+    await cronRuns(1);
+    expect((await hosts())[TRY][0].is_disabled).toBe(false);
+    expect(await restarts()).toBe(restarted);
+    // 到了活动结束时间：定时任务自动关掉活动、记操作日志；没人在试用，试用版同一轮就停用
+    sql(`UPDATE settings SET value = json_set(value, '$.until', unixepoch() - 60) WHERE key = 'accel_trial'`);
+    await cronRuns(1);
+    expect(JSON.parse(String(query(`SELECT value FROM settings WHERE key = 'accel_trial'`)[0].value)).enabled).toBe(false);
+    expect(query(`SELECT COUNT(*) AS n FROM admin_logs WHERE action = 'trial.auto_stop'`)[0].n).toBeGreaterThan(0);
+    expect((await hosts())[TRY][0].is_disabled).toBe(true);
+    await admin.reload();
+    await expect(admin.getByTestId("trial-status")).toHaveText("已关闭");
+  } finally {
+    sql("DELETE FROM settings");
+    await ctx.close();
+  }
 });

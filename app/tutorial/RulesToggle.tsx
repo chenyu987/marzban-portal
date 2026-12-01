@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../LangContext";
 
-// 分流规则的添加步骤默认收起，不想加的客人直接往下看「连接」。
+// 分流规则的说明和自己加规则的方法默认收起，客人直接往下看「连接」。
 // 展开 / 收起记在这台设备的浏览器里（localStorage），Mac 和 Windows 两个标签页共用一个状态：
 // 想加规则的客人展开一次，以后再打开教程还是展开的，不用每次找按钮；展开后又收起，下次也是收起的。
 // 没点过就是默认收起。记不了（无痕模式）就只管这一次。
@@ -36,7 +36,7 @@ export default function RulesToggle({ children }: { children: React.ReactNode })
   return (
     <>
       <button type="button" onClick={toggle} aria-expanded={open} className="btn btn-primary btn-sm mt-3">
-        {open ? t("收起 ▴", "Hide ▴") : t("展开说明和添加步骤 ▾", "Details and steps ▾")}
+        {open ? t("收起 ▴", "Hide ▴") : t("展开说明和自己加规则的方法 ▾", "Details and adding your own rules ▾")}
       </button>
       <div hidden={!open} data-testid="rules-steps">
         {children}

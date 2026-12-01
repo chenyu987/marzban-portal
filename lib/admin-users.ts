@@ -98,8 +98,9 @@ export function parseUserForm(
 
 // POST /api/user 的请求体：只开 VLESS，inbounds 给空对象，Marzban 会勾上全部 VLESS 入站（和 lib/plans.ts 的 newUserBody 一样）。
 // onHoldDays：「首次连上才开始计时」（Marzban 的 on_hold，适合试用），连上后有效这么多天；这时不设到期时间
-export function createUserBody(username: string, f: UserFields, onHoldDays?: number | null) {
-  const base = { username, proxies: { vless: { flow: "xtls-rprx-vision" } }, inbounds: {}, ...f };
+// vless：分档时这一档的入站（lib/tiers.ts 算好的）；不传就让 Marzban 勾全部 VLESS 入站
+export function createUserBody(username: string, f: UserFields, onHoldDays?: number | null, vless?: string[]) {
+  const base = { username, proxies: { vless: { flow: "xtls-rprx-vision" } }, inbounds: vless ? { vless } : {}, ...f };
   return onHoldDays ? { ...base, status: "on_hold", expire: 0, on_hold_expire_duration: onHoldDays * DAY } : base;
 }
 

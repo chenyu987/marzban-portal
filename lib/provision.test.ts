@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Plan } from "../site.config.example";
 import { provisionNew, provisionRenew, provisionUpgrade, type ProvisionOps, type ProvisionUser } from "./provision";
+import { makeInboundPlanner, TRIAL_OFF } from "./tiers";
 
 const DAY = 86400;
 const NOW = 1_800_000_000;
@@ -11,7 +12,7 @@ function fakeMarzban(users: Record<string, ProvisionUser> = {}) {
   const store = new Map(Object.entries(users));
   const ops = {
     findUser: vi.fn(async (u: string) => store.get(u) ?? null),
-    createUser: vi.fn(async (b: { username: string; expire: number }) => {
+    createUser: vi.fn(async (b: { username: string; expire: number; inbounds?: Record<string, string[]> }) => {
       const u: ProvisionUser = { username: b.username, expire: b.expire, note: null };
       store.set(b.username, u);
       return u;
@@ -136,31 +137,58 @@ describe("provisionRenew", () => {
 
 describe("分档", () => {
   const ALL = ["VLESS TCP REALITY", "VLESS OSK", "VLESS LAX"];
-  const tiered = (users: Record<string, ProvisionUser> = {}) => {
-    const f = fakeMarzban(users);
-    const vlessInbounds = vi.fn(async () => ALL);
-    return { ops: Object.assign(f.ops, { vlessInbounds, proOnly: ["VLESS LAX"] }), store: f.store };
+  const plans: Plan[] = [
+    { ...plan, id: "p1-month", tier: "standard" },
+    { ...plan, id: "p3-month", tier: "fast" },
+    { ...plan, id: "p6-month", tier: "premium" },
+  ];
+  const [std, fast] = plans;
+  const map = {
+    "VLESS TCP REALITY": { standard: true, fast: true, premium: true },
+    "VLESS OSK": { standard: true, fast: true, premium: true },
+    "VLESS LAX": { standard: false, fast: true, premium: true },
   };
-  const alice: ProvisionUser = { username: "alice", expire: NOW + 5 * DAY, note: "ip=2" };
+  const tiered = (users: Record<string, ProvisionUser> = {}, planIds: Record<string, string> = {}) => {
+    const f = fakeMarzban(users);
+    const all = vi.fn(async () => ALL);
+    const inbounds = makeInboundPlanner({
+      plans,
+      map: async () => map,
+      all,
+      user: async (u) => ({ isAdmin: false, planId: planIds[u] ?? null }),
+      trialUsed: async () => true,
+      trial: async () => TRIAL_OFF,
+      now: NOW,
+    });
+    return { ops: Object.assign(f.ops, { inbounds }), store: f.store, all };
+  };
+  const alice: ProvisionUser = { username: "alice", expire: NOW + 5 * DAY, note: "ip=2", inbounds: { vless: ["VLESS TCP REALITY", "VLESS OSK"] } };
 
-  it("Basic 新开不勾 Pro 的入站，Pro 全勾", async () => {
+  it("Standard 新开不勾洛杉矶，高速全勾", async () => {
     const { ops } = tiered();
-    await provisionNew(ops, "c1_1", plan, NOW);
+    await provisionNew(ops, "c1_1", std, NOW);
     expect(ops.createUser.mock.calls[0][0]).toMatchObject({ inbounds: { vless: ["VLESS TCP REALITY", "VLESS OSK"] } });
-    await provisionNew(ops, "c1_2", { ...plan, pro: true }, NOW);
+    await provisionNew(ops, "c1_2", fast, NOW);
     expect(ops.createUser.mock.calls[1][0]).toMatchObject({ inbounds: { vless: ALL } });
   });
 
-  it("续期按新套餐的档位改入站，列的是完整列表", async () => {
-    const { ops } = tiered({ alice });
-    await provisionRenew(ops, alice, { ...plan, pro: true }, NOW);
+  it("升档续期补上新档的入站，列的是完整列表", async () => {
+    const { ops } = tiered({ alice }, { alice: "p1-month" });
+    await provisionRenew(ops, alice, fast, NOW);
     expect(ops.modifyUser.mock.calls[0][1]).toMatchObject({ inbounds: { vless: ALL } });
   });
 
+  it("降档续期只留新档的入站", async () => {
+    const a = { ...alice, inbounds: { vless: ALL } };
+    const { ops } = tiered({ alice: a }, { alice: "p3-month" });
+    await provisionRenew(ops, a, std, NOW);
+    expect(ops.modifyUser.mock.calls[0][1]).toMatchObject({ inbounds: { vless: ["VLESS TCP REALITY", "VLESS OSK"] } });
+  });
+
   it("查入站失败：Marzban 还没动，可以重试", async () => {
-    const { ops } = tiered({ alice });
-    ops.vlessInbounds.mockRejectedValueOnce(new Error("timeout"));
-    expect(await provisionRenew(ops, alice, plan, NOW)).toMatchObject({ kind: "retry" });
+    const { ops, all } = tiered({ alice });
+    all.mockRejectedValueOnce(new Error("timeout"));
+    expect(await provisionRenew(ops, alice, std, NOW)).toMatchObject({ kind: "retry" });
     expect(ops.modifyUser).not.toHaveBeenCalled();
   });
 
@@ -168,6 +196,26 @@ describe("分档", () => {
     const { ops } = fakeMarzban({ alice });
     await provisionRenew(ops, alice, plan, NOW);
     expect(ops.modifyUser.mock.calls[0][1]).not.toHaveProperty("inbounds");
+  });
+
+  it("送了加速试用：结果里带上送的入站和到期时间", async () => {
+    const f = fakeMarzban();
+    const m2 = { ...map, "VLESS OSK RLY": { standard: false, fast: false, premium: true } };
+    const all = [...ALL, "VLESS OSK RLY", "VLESS OSK RLY TRY"];
+    const inbounds = makeInboundPlanner({
+      plans,
+      map: async () => m2,
+      all: async () => all,
+      user: async () => ({ isAdmin: false, planId: null }),
+      trialUsed: async () => false,
+      trial: async () => ({ enabled: true, tags: ["VLESS OSK RLY"], days: 3, from: null, until: null, campaign: 77 }),
+      copies: async () => ({ "VLESS OSK RLY": { tag: "VLESS OSK RLY TRY", ready: true } }),
+      now: NOW,
+    });
+    const r = await provisionNew(Object.assign(f.ops, { inbounds }), "c1_1", std, NOW);
+    // 送的是中转的试用版，不是中转本身
+    expect(r).toMatchObject({ kind: "done", trial: { tags: ["VLESS OSK RLY TRY"], until: NOW + 3 * DAY, campaign: 77 } });
+    expect(f.ops.createUser.mock.calls[0][0]).toMatchObject({ inbounds: { vless: ["VLESS TCP REALITY", "VLESS OSK", "VLESS OSK RLY TRY"] } });
   });
 });
 

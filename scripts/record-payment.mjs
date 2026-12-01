@@ -10,7 +10,7 @@ import { formatBytes, formatExpire, formatMoney, parseYuan, formatOrderNo } from
 import { findPlan, newUserBody, nextUsername, renewUserBody } from "../lib/plans.ts";
 import { provisionNew, provisionRenew } from "../lib/provision.ts";
 import { site } from "../site.config.ts";
-import { confirmYes, d1 as d1At, describeUser, fail, marzban, q, tierText } from "./admin.mjs";
+import { confirmYes, d1 as d1At, describeUser, fail, marzban, q, recordTrial, tierOps, tierText } from "./admin.mjs";
 
 const USAGE = `用法:
   只记账:        npm run payment:record -- <客人邮箱> <金额（元）> [--note 备注] [--remote]
@@ -110,8 +110,8 @@ if (!(await confirmYes(plan ? "确认开通并记账？" : "确认记账？"))) 
 if (action) {
   const result =
     action.kind === "new"
-      ? await provisionNew(mz.ops, action.username, plan, now)
-      : await provisionRenew(mz.ops, action.current, plan, now);
+      ? await provisionNew(tierOps(mz, remote, c.id, now), action.username, plan, now)
+      : await provisionRenew(tierOps(mz, remote, c.id, now), action.current, plan, now);
   if (result.kind === "retry") {
     fail(`❌ Marzban 没有改动，也没有记账，可以直接重跑：${result.reason}`);
   }
@@ -126,6 +126,7 @@ if (action) {
   const u = await mz.getUser(result.username).catch(() => null);
   console.log(`Marzban 已${action.kind === "new" ? "新建" : "续期"} ${result.username}${u ? `：${describeUser(u)}` : ""}`);
   if (result.warning) console.error(`⚠️ ${result.warning}。到面板上手动把 ${result.username} 的流量清零`);
+  recordTrial(remote, c.id, result);
 }
 
 try {

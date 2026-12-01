@@ -4,6 +4,9 @@
 // 显示给客人看的文案：只写中文，或者中英文都写 { zh: "…", en: "…" }（客人在页面底部切到 English 时用 en）
 export type Text = string | { zh: string; en: string };
 
+// 订阅的档位：Standard（标准）< 高速（fast）< 极速（premium）。每一档能用哪些节点在后台「节点分档」页勾
+export type TierId = "standard" | "fast" | "premium";
+
 // 一个套餐。管理员记账时用 --plan <id> 指定，脚本按这里的设置在 Marzban 开通或续期
 export type Plan = {
   id: string; // 命令行里用的名字，比如 month
@@ -18,8 +21,9 @@ export type Plan = {
   ip: number; // 同时在用的 IP 数，写进 Marzban 备注 ip=N；0 表示不限
   // true：只能用兑换码开（比如免费体验），不在价目表和首页价格卡上，客人不能自己下单
   codeOnly?: boolean;
-  // true：Pro 档，能用全部 VLESS 入站；不写是 Basic 档，用不了 proOnlyInbounds 里的入站
-  pro?: boolean;
+  // 档位。有任何一个套餐写了 tier 就开启分档：开通、续期、改套餐时按后台「节点分档」页的勾选给入站。
+  // 都不写就不分档，所有套餐都勾全部 VLESS 入站（续期、改套餐也不动入站）。开了分档后没写 tier 的套餐当高速
+  tier?: TierId;
 };
 
 export type SiteConfig = {
@@ -70,9 +74,11 @@ export type SiteConfig = {
   currency: string;
   // 套餐列表。空着表示还没定，记账脚本就不能开通订阅
   plans: Plan[];
-  // 只给 Pro 套餐（pro: true）用的入站 tag。开通、续期、改套餐时 Basic 套餐会去掉这些入站，Pro 套餐勾上全部 VLESS 入站。
-  // 不写或空着：不分档，所有套餐都勾全部 VLESS 入站（续期、改套餐也不动入站）。新加的入站默认两档都有，只给 Pro 的要加进来
-  proOnlyInbounds?: string[];
+  // 分档表第一次生成时（后台还没保存过「节点分档」）每个入站给哪几档。没写的入站三档都给。
+  // 只在第一次用，之后以后台的勾选为准；以后新加的入站默认只有管理员能用
+  tierSeed?: Record<string, TierId[]>;
+  // 每一档显示给人看的名字（后台、订阅页），不写用 Standard / 高速 / 极速
+  tierNames?: Partial<Record<TierId, Text>>;
   // 套餐页价目表上每一档怎么显示，按 Plan.group 对应，没写的档位只显示档位名和流量。
   // name：档位叫什么（订阅页、首页价格卡上显示），不写就用 Plan.group；title：价目表第一列的名字；lines：第二列的说明，每条一行；accent：说明第一行标红；
   // highlight：hot 名字格标红底、写上 hot，top 名字上加 👑、整行标红加粗；

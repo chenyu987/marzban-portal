@@ -130,7 +130,7 @@ export default function OrderForm({
       {state?.ok && (!state.orderId || openOrderIds.includes(state.orderId)) && <div role="alert" className="alert alert-success alert-soft">{state.ok}</div>}
 
       {canOrder && <p className="text-center text-sm text-base-content/60 sm:hidden">{t("点价格就能下单", "Tap a price to order")}</p>}
-      <div data-testid="plan-table" className="grid grid-cols-4 gap-px overflow-hidden rounded-box border border-base-300 bg-base-300 max-sm:border-[1.5px] max-sm:border-base-content/45 sm:grid-cols-[6rem_1.7fr_repeat(4,1fr)]">
+      <div data-testid="plan-table" className="grid grid-cols-4 gap-px overflow-hidden rounded-box border border-base-300 bg-base-300 max-sm:border-[1.5px] max-sm:border-base-content/45 sm:auto-rows-fr sm:grid-cols-[6rem_1.7fr_repeat(4,1fr)]">
         {groups.map((g, gi) => {
           const hot = g.highlight === "hot";
           const top = g.highlight === "top";
@@ -148,8 +148,13 @@ export default function OrderForm({
               </div>
               <div className="col-span-3 flex flex-col items-center justify-center bg-base-100 p-2 text-center text-sm sm:col-span-1">
                 {g.lines.map((l, i) => (
-                  <span key={l} className={top || (g.accent && i === 0) ? "text-error" : ""}>
-                    {l}
+                  <span key={l} className={top ? "font-bold text-error" : g.accent && i === 0 ? "text-error" : ""}>
+                    {/* 最贵那档的表情（🚀）放大一点 */}
+                    {top
+                      ? l.split(/(\p{Extended_Pictographic}\uFE0F?)/u).map((part, j) =>
+                          j % 2 ? <span key={j} className="text-base">{part}</span> : part,
+                        )
+                      : l}
                   </span>
                 ))}
               </div>

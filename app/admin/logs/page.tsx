@@ -23,6 +23,15 @@ const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 // 「对谁」能点进去：订阅 → 订阅详情，订单 → 订单列表，客人邮箱 → 客人，节点 / Host / 兑换码 → 对应页面
 function Target({ action, target }: { action: string; target: string | null }) {
   if (!target) return null;
+  // 自动切换提醒的 target 是去重用的「原因|域名|IP」，页面上只显示域名（备用机失败的是备用机名）
+  if (action === "failover.notice") {
+    const shown = target.split("|")[1] || target;
+    return (
+      <Link href="/admin/dns" className="link link-hover" title={target}>
+        {shown}
+      </Link>
+    );
+  }
   const order = /^订单 ([\d-]+)$/.exec(target);
   if (order) return <Link href={`/admin?view=all&q=${order[1].replace("-", "")}`} className="link link-hover">{target}</Link>;
   if (action.startsWith("user.")) return <SubLink username={target} />;
@@ -42,8 +51,8 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
   const action = param(sp, "action") in LOG_ACTIONS ? param(sp, "action") : "";
   const q = param(sp, "q");
   const page = pageOf(sp);
-  // probe.heartbeat 是检测机「最后一次报告」的那一行（原地更新），不算操作，不在这里列
-  const W = `WHERE action != 'probe.heartbeat' AND (?1 = '' OR admin_email = ?1) AND (?2 = '' OR action = ?2) AND (?3 = '' OR target LIKE ?4 ESCAPE '\\' OR detail LIKE ?4 ESCAPE '\\')`;
+  // 原地更新的那几种行（检测机 / 备用机心跳、检测来源的最新状态，见 lib/log-row.ts）和自动切换的锁不算操作，不在这里列
+  const W = `WHERE action NOT IN ('probe.heartbeat', 'probe.state', 'standby.heartbeat', 'failover.lock') AND (?1 = '' OR admin_email = ?1) AND (?2 = '' OR action = ?2) AND (?3 = '' OR target LIKE ?4 ESCAPE '\\' OR detail LIKE ?4 ESCAPE '\\')`;
   const [{ results }, { results: admins }, count] = await Promise.all([
     db()
       .prepare(`SELECT id, admin_email, action, target, detail, ip, created_at FROM admin_logs ${W} ORDER BY id DESC LIMIT ?5 OFFSET ?6`)

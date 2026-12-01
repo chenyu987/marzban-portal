@@ -11,7 +11,7 @@ import { findUser, lookupSubscription, revokeSubscription } from "@/lib/marzban"
 import { formatExpire, formatMoney, isExpiredSub, newReferralCode, normalizeRedeemCode, normalizeReferralCode, parseSubToken } from "@/lib/format";
 import { findPlan, forSale } from "@/lib/plans";
 import { type ProvisionResult } from "@/lib/provision";
-import { provisionTarget, upgradeQuote } from "@/lib/orders";
+import { provisionTarget, sendActivationMail, upgradeQuote } from "@/lib/orders";
 import { confirmTransferOrder, orderLabel } from "@/lib/admin-orders";
 import { site } from "@/site.config";
 import type { Plan } from "@/site.config.example";
@@ -320,6 +320,7 @@ export async function redeem(_: FormState, form: FormData): Promise<FormState> {
       support: true,
     };
   }
+  await sendActivationMail(customer.id, username, plan, target === "new" ? "new" : "renew", expire);
   revalidatePath("/dashboard");
   revalidatePath("/plans");
   // 流量没清零这种要提醒客人的，留在兑换页把话说完；其余直接跳到「我的订阅」，客人马上看到新开 / 续上的订阅
@@ -660,6 +661,7 @@ async function payWithBalance(customerId: number, subs: string[], { plan, price,
       support: true,
     };
   }
+  await sendActivationMail(customer.id, username, plan, kind === "upgrade" ? "upgrade" : target === "new" ? "new" : "renew", result.expire);
   revalidatePath("/dashboard");
   revalidatePath("/plans");
   if (kind === "upgrade") return { ok: t("升级成功", "Upgraded") };

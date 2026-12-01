@@ -4,10 +4,11 @@
 // 两个入口：客人点「我已付款」马上开通（先开通后对账，verified_at 留空）；管理员在后台「确认收款并开通」（同时算对过账）
 import "server-only";
 import { db, nowSec } from "./env";
-import { changePlanBody, findPlan, planInbounds } from "./plans";
+import { changePlanBody, findPlan } from "./plans";
+import { planChangeInbounds } from "./tier-store";
 import { formatExpire, formatOrderNo } from "./format";
-import { provisionTarget } from "./orders";
-import { findUser, modifyUser, vlessInbounds } from "./marzban";
+import { provisionTarget, sendActivationMail } from "./orders";
+import { findUser, modifyUser } from "./marzban";
 import { site } from "../site.config";
 import { makeT, type Lang } from "./i18n";
 
@@ -98,6 +99,8 @@ export async function confirmTransferOrder(
       .prepare("UPDATE orders SET status = 'paid', paid_at = ?, marzban_username = ?, new_sub = ?, verified_at = ? WHERE id = ?")
       .bind(now, result.username, target === "new" ? 1 : 0, by === "admin" ? now : null, orderId),
   ]);
+  // 开通成功邮件等管理员核对过钱再发：管理员直接确认收款就现在发；客人自己点「我已付款」开通的，等管理员对账（verifyOrder）时再发
+  if (by === "admin") await sendActivationMail(o.customer_id, result.username, plan, o.kind === "upgrade" ? "upgrade" : target === "new" ? "new" : "renew", result.expire);
   const what = o.kind === "upgrade" ? t(`升级到 ${plan.name}：`, `upgraded to ${plan.name}: `) : "";
   return {
     ok: t(
@@ -128,7 +131,25 @@ export async function verifyOrder(orderId: number, lang: Lang = "zh"): Promise<A
     .run();
   const label = await orderLabel(orderId, lang);
   if (r.meta.changes !== 1) return { error: t(`${label} 不是待对账的单了，刷新看看`, `${label} is no longer waiting to be reconciled; refresh`) };
+  await sendVerifiedMail(orderId);
   return { ok: t(`${label} 已对账`, `${label} reconciled`) };
+}
+
+// 客人点「我已付款」时已经开通了，但开通成功邮件留到对账这一步才发。到期时间按 Marzban 现在的算（对账前可能又续过）
+async function sendVerifiedMail(orderId: number) {
+  try {
+    const o = await db()
+      .prepare("SELECT customer_id, plan_id, marzban_username, new_sub, kind FROM orders WHERE id = ?")
+      .bind(orderId)
+      .first<{ customer_id: number; plan_id: string | null; marzban_username: string | null; new_sub: number | null; kind: string | null }>();
+    const plan = o?.plan_id ? findPlan(site.plans, o.plan_id) : undefined;
+    if (!o || !plan || !o.marzban_username) return;
+    const user = await findUser(o.marzban_username);
+    if (!user) return;
+    await sendActivationMail(o.customer_id, o.marzban_username, plan, o.kind === "upgrade" ? "upgrade" : o.new_sub ? "new" : "renew", user.expire ?? null);
+  } catch (e) {
+    console.error(`activation-mail: 对账后发信出错 order=${orderId}`, e);
+  }
 }
 
 // 对账：账单里没有这笔钱。新开的订阅在 Marzban 停用；续期的把这次加上的天数扣回去（不早于现在）。
@@ -155,7 +176,7 @@ export async function revokeOrder(orderId: number, lang: Lang = "zh"): Promise<A
       // 升级单：换回升级前的套餐（到期时间本来就没动）
       const from = o.from_plan_id ? findPlan(site.plans, o.from_plan_id) : undefined;
       if (!from) return { error: t(`升级前的套餐 ${o.from_plan_id} 已经下架，去后台「改套餐」手动改回去`, `The original plan ${o.from_plan_id} is retired; change ${username}'s plan back manually`) };
-      await modifyUser(username, changePlanBody(u, from, planInbounds(from, await vlessInbounds(), site.proOnlyInbounds)));
+      await modifyUser(username, changePlanBody(u, from, await planChangeInbounds(u, from)));
       revertPlan = db().prepare("UPDATE marzban_users SET plan_id = ? WHERE marzban_username = ?").bind(from.id, username);
       done = t(`${username} 换回 ${from.name}`, `${username} switched back to ${from.name}`);
     } else if (o.new_sub) {

@@ -9,8 +9,10 @@ import { verifyPassword } from "@/lib/password";
 import { createAdminSession, currentAdmin, destroyAdminSession, logAdmin, requireAccess, requireAdmin } from "@/lib/admin";
 import { cancelPendingOrder, confirmTransferOrder, orderLabel, revokeOrder, verifyOrder, type AdminResult } from "@/lib/admin-orders";
 import type { FormState } from "../actions";
-import { MarzbanError, addNode, createUser, deleteExpiredUsers, deleteNode, deleteUser, expiredUsers, findUser, getHosts, resetAllUsage, listNodes, putHosts, modifyNode, modifyUser, reconnectNode, resetUsage, restartCore, revokeSubscription, vlessInbounds } from "@/lib/marzban";
-import { changePlanBody, planInbounds } from "@/lib/plans";
+import { MarzbanError, addNode, createUser, deleteNode, deleteUser, expiredUsers, findUser, getHosts, resetAllUsage, listNodes, putHosts, modifyNode, modifyUser, reconnectNode, resetUsage, restartCore, revokeSubscription } from "@/lib/marzban";
+import { changePlanBody } from "@/lib/plans";
+import { loadTierMap, planChangeInbounds } from "@/lib/tier-store";
+import { tierTags, tiersEnabled } from "@/lib/tiers";
 import { createUserBody, describeChanges, parseOnHoldDays, parseExpiredDays, parseNodeForm, parseUserForm, validateHosts, USERNAME_RE, type UserFields } from "@/lib/admin-users";
 import { formatBytes, formatExpire, RESET_LABEL } from "@/lib/format";
 import { findPlan } from "@/lib/plans";
@@ -20,11 +22,11 @@ import { hashResetToken, newResetToken, RESET_TTL_ADMIN, resetLink } from "@/lib
 import { site } from "@/site.config";
 import { wechatError } from "@/lib/account";
 import { getT } from "@/lib/lang";
-import { planName as planLabel } from "@/lib/plan-text";
-import { dnsZones, getRecord, setRecordIp } from "@/lib/cloudflare-dns";
-import { checkIPv4, inZone, switchable } from "@/lib/dns-switch";
-import { roleFor, roleText, type StandbyRole } from "@/lib/standby";
-import { lineState, standbyConfig, standbyIp } from "@/lib/standby-state";
+import { planName as planLabel, tierName } from "@/lib/plan-text";
+import { dnsZones } from "@/lib/cloudflare-dns";
+import { checkIPv4 } from "@/lib/dns-switch";
+import { switchDnsRecord, type SwitchResult } from "@/lib/dns-apply";
+import { roleText } from "@/lib/standby";
 
 // 和客人登录一样限制试密码；记在 login_failures 里，邮箱前面加 admin: 区分
 const FAIL_WINDOW = 15 * 60;
@@ -263,11 +265,26 @@ export async function adminCreateUser(_: FormState, form: FormData): Promise<For
     if (!customer) return { error: t(`没有邮箱或微信号是 ${who} 的客人`, `No customer with email or WeChat ID ${who}`) };
   }
 
+  // 档位：开了分档才有。管理员勾全部节点，并记成管理员订阅
+  const tierIn = String(form.get("tier") ?? "");
+  const tier = tiersEnabled(site.plans) ? ((["standard", "fast", "premium", "admin"] as const).find((x) => x === tierIn) ?? "fast") : null;
   try {
     if (await findUser(username)) return { error: t(`Marzban 上已经有 ${username} 了，换个名字`, `${username} already exists on Marzban; pick another name`) };
-    await createUser(createUserBody(username, r.fields, hold.days));
+    let vless: string[] | undefined;
+    if (tier) {
+      const { map, all } = await loadTierMap();
+      vless = tierTags(map, tier, all);
+      if (!vless.length) return { error: t("这一档一个节点都没勾，先去「分档」页勾上", "This tier has no nodes; tick some on the Tiers page first") };
+    }
+    await createUser(createUserBody(username, r.fields, hold.days, vless));
   } catch (e) {
     return { error: t(`新建失败：${errText(e)}`, `Create failed: ${errText(e)}`) };
+  }
+  if (tier === "admin") {
+    await db()
+      .prepare("INSERT INTO marzban_users (marzban_username, is_admin) VALUES (?, 1) ON CONFLICT (marzban_username) DO UPDATE SET is_admin = 1")
+      .bind(username)
+      .run();
   }
   if (customer) {
     await db()
@@ -280,7 +297,8 @@ export async function adminCreateUser(_: FormState, form: FormData): Promise<For
     hold.days ? `首次连上后 ${hold.days} 天` : fieldText("expire", r.fields.expire),
     fieldText("note", r.fields.note),
   ].join("；");
-  await logAdmin(admin, "user.create", username, customer ? `${detail}；绑到 ${customer.email}` : detail);
+  const tierText = tier ? `；${tierName(tier, "zh")}档` : "";
+  await logAdmin(admin, "user.create", username, customer ? `${detail}${tierText}；绑到 ${customer.email}` : `${detail}${tierText}`);
   redirect(`/admin/users/${encodeURIComponent(username)}`);
 }
 
@@ -582,32 +600,18 @@ export async function adminSwitchDns(_: FormState, form: FormData): Promise<Form
   const ip = checkIPv4(String(form.get("ip") ?? ""));
   if ("error" in ip)
     return { error: ip.error === "format" ? t("IP 格式不对，要是四段数字，用点隔开", "Invalid IP: four numbers separated by dots") : t("这是内网或保留地址，客人连不上", "That's a private or reserved address; customers can't reach it") };
-  let before: string;
-  let name: string;
-  let standby: { name: string; role: StandbyRole | null } | null = null;
+  let res: SwitchResult;
   try {
-    const r = await getRecord(zone, recordId);
-    if (!inZone(r.name, zone.zone) || !switchable(r)) return { error: t("这条记录不能在这里改（只改灰色云朵的 A 记录）", "This record can't be changed here (only DNS-only A records)") };
-    if (r.content === ip.ip) return { error: t(`${r.name} 已经是 ${ip.ip} 了`, `${r.name} already points to ${ip.ip}`) };
-    // 新 IP 是备用机：先按「切过去以后」算它该顶替谁，一台备用机同时被两个不同的节点指着就不让切
-    const sb = standbyConfig();
-    if (!("error" in sb) && sb.standbys.length) {
-      const state = await lineState();
-      const hit = sb.standbys.find((s) => standbyIp(s.name, state.nodes) === ip.ip);
-      if (hit) {
-        const after = state.records.map((x) => (x.id === r.id ? { ...x, content: ip.ip } : x));
-        const role = roleFor(ip.ip, after, state.hosts, state.inbounds);
-        if ("error" in role) return { error: t(`不能切到备用机 ${hit.name}：${role.error}`, `Can't switch to standby ${hit.name}: ${role.error}`) };
-        standby = { name: hit.name, role: role.role };
-      }
-    }
-    before = r.content;
-    name = r.name;
-    await setRecordIp(zone, recordId, ip.ip);
+    res = await switchDnsRecord(zone, recordId, ip.ip, admin);
   } catch (e) {
     return { error: t(`改 DNS 失败：${errText(e)}`, `DNS update failed: ${errText(e)}`) };
   }
-  await logAdmin(admin, "dns.switch", name, `${before} → ${ip.ip}${standby ? `（备用机 ${standby.name}，${roleText(standby.role)}）` : ""}`);
+  if ("error" in res) {
+    if (res.error === "same") return { error: t(`${res.name} 已经是 ${ip.ip} 了`, `${res.name} already points to ${ip.ip}`) };
+    if (res.error === "standby") return { error: t(`不能切到备用机 ${res.name}：${res.detail}`, `Can't switch to standby ${res.name}: ${res.detail}`) };
+    return { error: t("这条记录不能在这里改（只改灰色云朵的 A 记录）", "This record can't be changed here (only DNS-only A records)") };
+  }
+  const { name, standby } = res;
   revalidatePath("/admin/dns");
   if (standby)
     return {
@@ -621,37 +625,62 @@ export async function adminSwitchDns(_: FormState, form: FormData): Promise<Form
 
 // ---- 批量操作（/admin/users 页底）----
 
-// 先预览：到期超过 N 天的有哪些（不改任何东西，不记日志）
+// 到期超过 N 天的用户名，去掉管理员订阅（不删）。skipped：跳过的管理员订阅
+async function expiredNames(days: number): Promise<{ names: string[]; skipped: string[] }> {
+  const all = await expiredUsers(new Date(Date.now() - days * 86400_000));
+  if (!all.length) return { names: [], skipped: [] };
+  const admins = new Set(
+    (await db().prepare("SELECT marzban_username FROM marzban_users WHERE is_admin = 1").all<{ marzban_username: string }>()).results.map((r) => r.marzban_username),
+  );
+  return { names: all.filter((n) => !admins.has(n)), skipped: all.filter((n) => admins.has(n)) };
+}
+
+// 先预览：到期超过 N 天的有哪些（不改任何东西，不记日志）。也会列出流量用完、到期时间在这之前的
 export async function adminPreviewExpired(_: FormState, form: FormData): Promise<FormState & { names?: string[] }> {
   await requireAdmin();
   const { t } = await getT();
   const days = parseExpiredDays(String(form.get("days") ?? ""));
   if (!days) return { error: t("天数要写 1 到 3650 的整数", "Days must be a whole number from 1 to 3650") };
   try {
-    const names = await expiredUsers(new Date(Date.now() - days * 86400_000));
-    return { ok: t(names.length ? `到期超过 ${days} 天的有 ${names.length} 个` : `没有到期超过 ${days} 天的订阅`, names.length ? `${names.length} expired more than ${days} days ago` : `None expired more than ${days} days ago`), names };
+    const { names, skipped } = await expiredNames(days);
+    const skip = skipped.length ? t(`（管理员订阅 ${skipped.join("、")} 不删）`, ` (admin subscription ${skipped.join(", ")} is kept)`) : "";
+    return { ok: t(names.length ? `到期超过 ${days} 天的有 ${names.length} 个${skip}` : `没有到期超过 ${days} 天的订阅${skip}`, names.length ? `${names.length} expired more than ${days} days ago${skip}` : `None expired more than ${days} days ago${skip}`), names };
   } catch (e) {
     return { error: t(`查 Marzban 出错：${errText(e)}`, `Marzban error: ${errText(e)}`) };
   }
 }
 
-// 删到期超过 N 天的用户，同时解除和客人的绑定（订单记录不动）
+// 删到期超过 N 天的用户，同时解除和客人的绑定（订单记录不动）。管理员订阅跳过。
+// 一个一个删（Marzban 的批量删除接口没法跳过管理员订阅），删失败的列出来，可以再点一次
 export async function adminDeleteExpired(_: FormState, form: FormData): Promise<FormState> {
   const admin = await requireAdmin();
   const { t } = await getT();
   const days = parseExpiredDays(String(form.get("days") ?? ""));
   if (!days) return { error: t("天数要写 1 到 3650 的整数", "Days must be a whole number from 1 to 3650") };
-  let names: string[];
+  let list: { names: string[]; skipped: string[] };
   try {
-    names = await deleteExpiredUsers(new Date(Date.now() - days * 86400_000));
+    list = await expiredNames(days);
   } catch (e) {
-    return { error: t(`删除失败：${errText(e)}`, `Delete failed: ${errText(e)}`) };
+    return { error: t(`查 Marzban 出错，什么都没删：${errText(e)}`, `Marzban error; nothing deleted: ${errText(e)}`) };
+  }
+  const names: string[] = [];
+  const failed: string[] = [];
+  for (const n of list.names) {
+    try {
+      await deleteUser(n);
+      names.push(n);
+    } catch (e) {
+      if (e instanceof MarzbanError && e.status === 404) names.push(n);
+      else failed.push(n);
+    }
   }
   if (names.length) {
     await db().batch(names.map((n) => db().prepare("DELETE FROM subscriptions WHERE marzban_username = ?").bind(n)));
   }
-  await logAdmin(admin, "users.delete_expired", `到期超过 ${days} 天`, names.length ? `${names.length} 个：${names.join("、")}` : "0 个");
+  await logAdmin(admin, "users.delete_expired", `到期超过 ${days} 天`, `${names.length ? `删了 ${names.length} 个：${names.join("、")}` : "删了 0 个"}${failed.length ? `；没删掉：${failed.join("、")}` : ""}`);
   revalidatePath("/admin/users");
+  if (failed.length)
+    return { error: t(`删了 ${names.length} 个，${failed.join("、")} 没删掉，可以再点一次`, `Deleted ${names.length}; failed: ${failed.join(", ")}. You can try again`) };
   return { ok: t(`已删除 ${names.length} 个订阅`, `Deleted ${names.length} subscription(s)`) };
 }
 
@@ -729,9 +758,7 @@ export async function adminChangePlan(_: FormState, form: FormData): Promise<For
   try {
     current = await findUser(username);
     if (!current) return { error: t(`Marzban 上没有 ${username}`, `${username} not found on Marzban`) };
-    const proOnly = site.proOnlyInbounds;
-    const vless = proOnly?.length ? planInbounds(plan, await vlessInbounds(), proOnly) : undefined;
-    await modifyUser(username, changePlanBody(current, plan, vless));
+    await modifyUser(username, changePlanBody(current, plan, await planChangeInbounds(current, plan)));
   } catch (e) {
     return { error: t(`改套餐失败：${errText(e)}`, `Changing plan failed: ${errText(e)}`) };
   }

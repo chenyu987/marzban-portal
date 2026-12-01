@@ -14,5 +14,15 @@ export default function setup() {
   if (!/^ADMIN_DEV_NO_ACCESS\s*=\s*1\s*$/m.test(vars)) {
     throw new Error(".dev.vars 里要有 ADMIN_DEV_NO_ACCESS=1（见 .dev.vars.example），管理后台的测试才能跑");
   }
+  if (!/^VX_WEBHOOK\s*=\s*\S{24,}\s*$/m.test(vars) || !/^AUTO_FAILOVER\s*=\s*on\s*$/m.test(vars) || !/^STANDBYS\s*=/m.test(vars)) {
+    throw new Error(".dev.vars 里要有 VX_WEBHOOK、STANDBYS 和 AUTO_FAILOVER=on（见 .dev.vars.example），自动切换的测试才能跑");
+  }
+  // 微林监测：只连假微林。.dev.vars 里放着真令牌、又没指向本地的话，测试会拿真令牌去调线上微林
+  const vxUrl = /^VX_MCP_URL\s*=\s*(.*)$/m.exec(vars)?.[1]?.trim() ?? "";
+  if (!/^VX_MCP_TOKEN\s*=\s*\S+/m.test(vars) || !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(vxUrl)) {
+    throw new Error(".dev.vars 里要有 VX_MCP_TOKEN，VX_MCP_URL 要指向本地假微林（见 .dev.vars.example），节点页的测试才能跑");
+  }
   wrangler(["d1", "migrations", "apply", "DB", "--local"]);
+  // 后台设置（节点分档、加速试用）每次从头来：上次没跑完的测试可能留着「试用开着」，会让别的测试多出节点
+  wrangler(["d1", "execute", "DB", "--local", "--command", "DELETE FROM settings"]);
 }

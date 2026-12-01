@@ -10,6 +10,9 @@ import { adminEditUser } from "../../actions";
 import UserForm from "../UserForm";
 import UserActions from "./UserActions";
 import PlanCard from "./PlanCard";
+import TierCard from "./TierCard";
+import { loadTierMap } from "@/lib/tier-store";
+import { parseTags, planTier, tierTags, tiersEnabled } from "@/lib/tiers";
 import { describePlan, findPlan } from "@/lib/plans";
 import { site } from "@/site.config";
 import { pick } from "@/lib/i18n";
@@ -20,7 +23,7 @@ import { CustomerLink } from "../../Links";
 import CopyCode from "../../../dashboard/CopyCode";
 import { getTz } from "@/lib/tz-server";
 import { getT } from "@/lib/lang";
-import { planName as planLabel } from "@/lib/plan-text";
+import { planName as planLabel, tierName } from "@/lib/plan-text";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +79,38 @@ export default async function UserPage({ params }: { params: Promise<{ username:
   };
   const currentPlan = planRow && findPlan(site.plans, planRow.plan_id) ? { id: planRow.plan_id, name: planLabel(findPlan(site.plans, planRow.plan_id)!, lang), desc: desc(planRow.plan_id) } : null;
   const planOptions = site.plans.map((p) => ({ id: p.id, name: planLabel(p, lang), desc: desc(p.id) }));
+  // 档位、管理员开关、加速试用（开了分档才显示）
+  let tierCard: React.ReactNode = null;
+  if (tiersEnabled(site.plans)) {
+    const row = await db()
+      .prepare("SELECT is_admin, trial_inbounds, trial_until FROM marzban_users WHERE marzban_username = ?")
+      .bind(username)
+      .first<{ is_admin: number; trial_inbounds: string | null; trial_until: number | null }>();
+    const nodes = user.inbounds?.vless ?? [];
+    const tier = planTier(planRow ? findPlan(site.plans, planRow.plan_id) : undefined);
+    let removeOnOff: string[] = [];
+    try {
+      const { map, all } = await loadTierMap();
+      const keep = tierTags(map, tier, all);
+      removeOnOff = nodes.filter((n) => !keep.includes(n));
+    } catch {
+      // 查不到入站时不提示，关的时候服务器还会再算一次
+    }
+    const trialTags = parseTags(row?.trial_inbounds);
+    const trial = row?.trial_until
+      ? t(`加速试用：${trialTags.join("、")}，到 ${formatExpire(row.trial_until, lang)} 自动去掉`, `Acceleration trial: ${trialTags.join(", ")}, removed at ${formatExpire(row.trial_until, lang)}`)
+      : null;
+    tierCard = (
+      <TierCard
+        username={user.username}
+        tier={`${tierName(tier, lang)}${planRow ? "" : t("（没记套餐，按高速算）", " (no plan recorded, treated as Fast)")}`}
+        isAdmin={row?.is_admin === 1}
+        nodes={nodes}
+        trial={trial}
+        removeOnOff={removeOnOff}
+      />
+    );
+  }
   const st = statusLabel(user.status, lang, { short: true });
   const left = timeLeft(user.expire, undefined, lang);
 
@@ -166,6 +201,7 @@ export default async function UserPage({ params }: { params: Promise<{ username:
       )}
 
       <PlanCard username={user.username} current={currentPlan} options={planOptions} />
+      {tierCard}
 
       <UserActions username={user.username} url={user.subscription_url} links={user.links ?? []} />
 

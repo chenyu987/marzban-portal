@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseEvents, parseProbes, probeMail, probeTargets } from "./probe";
+import { parseEvents, parseProbes, probeMail, probeTargets, standbyTargets } from "./probe";
 import type { DnsRecord } from "./dns-switch";
 
 // 公开仓库的检查不许出现 IP 地址字面量（scripts/check-public.sh），测试里拼出来
@@ -41,6 +41,20 @@ describe("probeTargets", () => {
   });
   it("停用的 Host 不测", () => {
     expect(probeTargets([rec("a.example.com", ip(10))], { A: [{ address: "a.example.com", is_disabled: true }] }, inbounds, nodes)).toEqual([]);
+  });
+});
+
+describe("standbyTargets", () => {
+  it("只测待命的备用机的 22；在顶替节点的、面板里没有 IP 的不测", () => {
+    const records = [rec("a.example.com", ip(91))];
+    const hosts = { A: [{ address: "a.example.com", port: 443 }] };
+    const inbounds = [{ tag: "A", port: 443 }];
+    const standbys = [
+      { name: "备用 1", ip: ip(90) },
+      { name: "备用 2", ip: ip(91) },
+      { name: "备用 3", ip: null },
+    ];
+    expect(standbyTargets(standbys, records, hosts, inbounds)).toEqual([{ host: ip(90), port: 22, label: "备用 1" }]);
   });
 });
 

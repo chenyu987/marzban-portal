@@ -15,6 +15,7 @@ export type MarzbanUser = {
   lifetime_used_traffic?: number;
   links?: string[]; // 每个节点一条连接链接（vless://…），客户端不支持订阅时手动导入用
   on_hold_expire_duration?: number | null; // on_hold 时：首次连上后有效多少秒
+  inbounds?: Record<string, string[]>; // 勾着的入站，按协议分，比如 { vless: ["VLESS OSK", ...] }
 };
 
 export type UserStatus = MarzbanUser["status"];
@@ -165,6 +166,11 @@ export async function nodesUsage(start: Date, end: Date) {
 export const coreStats = () => api<{ version: string; started: boolean; logs_websocket: string }>("GET", "/core");
 // 重启主节点的 Xray（会顺带把所有节点也重启一遍），所有人断开几秒
 export const restartCore = () => api<unknown>("POST", "/core/restart");
+// Xray 核心配置（整份 JSON，里面有 REALITY 私钥：只在内存里改，不打日志、不显示）。
+// PUT 会保存并重启面板和所有节点的 Xray，在线的客人断几秒自动重连
+export type CoreConfig = { inbounds?: ({ tag?: string; port?: number | string } & Record<string, unknown>)[] } & Record<string, unknown>;
+export const getCoreConfig = () => api<CoreConfig>("GET", "/core/config");
+export const putCoreConfig = (config: CoreConfig) => api<CoreConfig>("PUT", "/core/config", config);
 
 // ---- 入站和 Host（后台「Host」页）----
 
@@ -192,10 +198,14 @@ export const putHosts = (hosts: Record<string, ProxyHost[]>) => api<Record<strin
 // ---- 批量操作和单个用户的流量明细 ----
 const isoUtc = (d: Date) => d.toISOString().slice(0, 19);
 
-// 到期时间在 before 之前的用户名（已经过期了的）
-export const expiredUsers = (before: Date) => api<string[]>("GET", `/users/expired?${new URLSearchParams({ expired_before: isoUtc(before) })}`);
-export const deleteExpiredUsers = (before: Date) =>
-  api<string[]>("DELETE", `/users/expired?${new URLSearchParams({ expired_before: isoUtc(before) })}`);
+// 到期时间在 before 之前的用户名（已经过期了的，也包括流量用完、到期时间在这之前的）。
+// 两头都要传，而且都要带时区：Marzban 0.8.4 的 validate_dates 没收到 expired_after 时自己用「30 天前」（带时区）当开始，
+// 和不带时区的 expired_before 一比就报错返回 500；就算不报错，「30 天前」到「N 天前」也是空的，永远查不到人
+export function expiredQuery(before: Date): string {
+  const tz = (d: Date) => `${d.toISOString().slice(0, 19)}+00:00`;
+  return new URLSearchParams({ expired_after: "2000-01-01T00:00:00+00:00", expired_before: tz(before) }).toString();
+}
+export const expiredUsers = (before: Date) => api<string[]>("GET", `/users/expired?${expiredQuery(before)}`);
 // 所有用户的已用流量清零
 export const resetAllUsage = () => api<unknown>("POST", "/users/reset");
 // 一个用户在一段时间里在各节点用的流量

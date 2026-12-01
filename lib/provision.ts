@@ -9,7 +9,8 @@
 //   - 确认不了   → stuck：兑换码不放回，交给管理员核对
 import type { Plan } from "../site.config.example";
 // 带 .ts 后缀：命令行脚本用 node 直接跑这个文件
-import { changePlanBody, newUserBody, planInbounds, renewUserBody } from "./plans.ts";
+import { changePlanBody, newUserBody, renewUserBody } from "./plans.ts";
+import type { InboundPlan } from "./tiers.ts";
 
 export type ProvisionUser = {
   username: string;
@@ -24,20 +25,22 @@ export type ProvisionOps = {
   createUser: (body: ReturnType<typeof newUserBody>) => Promise<ProvisionUser>;
   modifyUser: (username: string, body: ReturnType<typeof renewUserBody> | ReturnType<typeof changePlanBody>) => Promise<ProvisionUser>;
   resetUsage: (username: string) => Promise<unknown>;
-  // 分档用：Marzban 上全部 VLESS 入站的 tag，和 site.config 的 proOnlyInbounds。proOnly 空着就不分档，也不会去查入站
-  vlessInbounds: () => Promise<string[]>;
-  proOnly?: string[];
+  // 分档用：这次该勾哪些入站、送不送加速试用（lib/tiers.ts 的 makeInboundPlanner）。不传或返回 undefined 就不分档，入站不动。
+  // current 是续期 / 升级前的用户，新开时 null
+  inbounds?: (plan: Plan, current: ProvisionUser | null) => Promise<InboundPlan | undefined>;
 };
 
 // 这个套餐该勾的入站（不分档时 undefined）。在写 Marzban 之前算，出错时 Marzban 还没动过
-async function inboundsFor(ops: ProvisionOps, plan: Plan): Promise<string[] | undefined> {
-  if (!ops.proOnly?.length) return undefined;
-  return planInbounds(plan, await ops.vlessInbounds(), ops.proOnly);
+async function inboundsFor(ops: ProvisionOps, plan: Plan, current: ProvisionUser | null): Promise<InboundPlan | undefined> {
+  return ops.inbounds ? ops.inbounds(plan, current) : undefined;
 }
+
+// 送了加速试用时带上，调用方记进 marzban_users（到期由定时任务去掉）
+const trialOf = (p: InboundPlan | undefined) => (p?.trial.length && p.trialUntil ? { trial: { tags: p.trial, until: p.trialUntil, campaign: p.trialCampaign ?? 0 } } : {});
 
 export type ProvisionResult =
   // Marzban 已经开通/续期好了。warning：主要的改动成功了，但有附带的步骤没做成（比如流量清零），要告诉管理员
-  | { kind: "done"; username: string; expire: number | null; warning?: string }
+  | { kind: "done"; username: string; expire: number | null; warning?: string; trial?: { tags: string[]; until: number; campaign: number } }
   // Marzban 什么都没改，可以放回兑换码让客人重试
   | { kind: "retry"; reason: string }
   // Marzban 可能已经改了，不能放回兑换码，要管理员核对
@@ -47,19 +50,19 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // 新开一个用户。username 由调用方挑好（要确认 Marzban 上没有同名用户）
 export async function provisionNew(ops: ProvisionOps, username: string, plan: Plan, now: number): Promise<ProvisionResult> {
-  let vless: string[] | undefined;
+  let ib: InboundPlan | undefined;
   try {
-    vless = await inboundsFor(ops, plan);
+    ib = await inboundsFor(ops, plan, null);
   } catch (e) {
     return { kind: "retry", reason: `查 Marzban 入站失败，还没新建 ${username}：${errText(e)}` };
   }
   try {
-    const u = await ops.createUser(newUserBody(username, plan, now, vless));
+    const u = await ops.createUser(newUserBody(username, plan, now, ib?.vless));
     // 用户建出来了但一个入站都没勾，客人导入后看不到节点。不能当成功，也不能放回兑换码（用户已经建了）
     if (u.inbounds && !u.inbounds.vless?.length) {
       return { kind: "stuck", username, reason: `新建的 ${username} 没有勾上任何 VLESS 入站，客人连不上。去面板给它勾上全部入站` };
     }
-    return { kind: "done", username, expire: u.expire };
+    return { kind: "done", username, expire: u.expire, ...trialOf(ib) };
   } catch (e) {
     // 请求可能其实成功了：查一下这个用户在不在
     let existing: ProvisionUser | null;
@@ -68,7 +71,7 @@ export async function provisionNew(ops: ProvisionOps, username: string, plan: Pl
     } catch (e2) {
       return { kind: "stuck", username, reason: `新建 ${username} 出错（${errText(e)}），之后也查不到它在不在（${errText(e2)}）` };
     }
-    if (existing) return { kind: "done", username, expire: existing.expire };
+    if (existing) return { kind: "done", username, expire: existing.expire, ...trialOf(ib) };
     return { kind: "retry", reason: `新建 ${username} 失败：${errText(e)}` };
   }
 }
@@ -81,13 +84,13 @@ export async function provisionRenew(
   now: number,
 ): Promise<ProvisionResult> {
   const { username } = current;
-  let vless: string[] | undefined;
+  let ib: InboundPlan | undefined;
   try {
-    vless = await inboundsFor(ops, plan);
+    ib = await inboundsFor(ops, plan, current);
   } catch (e) {
     return { kind: "retry", reason: `查 Marzban 入站失败，还没续期 ${username}：${errText(e)}` };
   }
-  const body = renewUserBody(current, plan, now, vless);
+  const body = renewUserBody(current, plan, now, ib?.vless);
   let expire: number | null;
   try {
     expire = (await ops.modifyUser(username, body)).expire;
@@ -111,9 +114,9 @@ export async function provisionRenew(
   // 到期时间已经续上了，流量清零失败也不能再放回兑换码，只提醒管理员补一下
   try {
     await ops.resetUsage(username);
-    return { kind: "done", username, expire };
+    return { kind: "done", username, expire, ...trialOf(ib) };
   } catch (e) {
-    return { kind: "done", username, expire, warning: `已续期，但已用流量没能清零：${errText(e)}` };
+    return { kind: "done", username, expire, warning: `已续期，但已用流量没能清零：${errText(e)}`, ...trialOf(ib) };
   }
 }
 
@@ -121,16 +124,16 @@ export async function provisionRenew(
 // 改套餐重复做一遍结果一样，所以出错时只要看备注：已经是新的 → 当成功；还是原来的 → 没改，可以重试；都不是 → 交给管理员
 export async function provisionUpgrade(ops: ProvisionOps, current: ProvisionUser, plan: Plan): Promise<ProvisionResult> {
   const { username } = current;
-  let vless: string[] | undefined;
+  let ib: InboundPlan | undefined;
   try {
-    vless = await inboundsFor(ops, plan);
+    ib = await inboundsFor(ops, plan, current);
   } catch (e) {
     return { kind: "retry", reason: `查 Marzban 入站失败，还没升级 ${username}：${errText(e)}` };
   }
-  const body = changePlanBody(current, plan, vless);
+  const body = changePlanBody(current, plan, ib?.vless);
   try {
     await ops.modifyUser(username, body);
-    return { kind: "done", username, expire: current.expire };
+    return { kind: "done", username, expire: current.expire, ...trialOf(ib) };
   } catch (e) {
     let after: ProvisionUser | null;
     try {
@@ -138,7 +141,7 @@ export async function provisionUpgrade(ops: ProvisionOps, current: ProvisionUser
     } catch (e2) {
       return { kind: "stuck", username, reason: `升级 ${username} 出错（${errText(e)}），之后也查不到它现在的状态（${errText(e2)}）` };
     }
-    if (after && (after.note ?? "") === body.note) return { kind: "done", username, expire: after.expire };
+    if (after && (after.note ?? "") === body.note) return { kind: "done", username, expire: after.expire, ...trialOf(ib) };
     if (after && (after.note ?? "") === (current.note ?? "")) return { kind: "retry", reason: `升级 ${username} 失败：${errText(e)}` };
     return { kind: "stuck", username, reason: `升级 ${username} 出错（${errText(e)}），之后备注对不上，需要人工核对` };
   }

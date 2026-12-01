@@ -29,32 +29,79 @@ export function hiddifyImport(url: string, name: string): string {
   return `hiddify://import/${url}#${encodeURIComponent(name)}`;
 }
 
-// Clash Verge「扩展覆写配置」里填的分流规则：OpenAI、Claude 和国外流量走自动选节点，局域网和国内直连。
-// Steam 下游戏的 CDN 也直连（2026-11-18 客人反馈，一个游戏几十 G，走节点太费流量；国内直连速度也够）。商店、登录、好友照常走节点
+// 分流规则：主流海外 AI 固定走节点，国内 AI、Steam 下载、局域网和国内网站直连，其余走节点。
+// 面板的 Clash 模板（ops/scripts/clash-default.yml）里是同一份，改的时候两边一起改。
+// 这里的 CLASH_RULES 给「下载 Clash 配置文件」用，也是教程里「自己加规则」复制的那份。
+// Steam 下游戏的 CDN 直连（2026-11-18 客人反馈，一个游戏几十 G，走节点太费流量）。商店、登录、好友照常走节点
 // 组名必须和 Marzban 默认 Clash 模板（app/templates/clash/default.yml）里的一字不差，
-// 注意 ♻ 后面有一个看不见的 U+FE0F。线上如果换了自定义模板，这里要跟着改
+// 注意 ♻ 后面有一个看不见的 U+FE0F。面板换的自定义模板也保留了这个组
 export const AUTO_GROUP = "♻️ Automatic";
 
+// 主流海外 AI：ChatGPT、Claude、Gemini、Copilot、Grok、Perplexity、Meta AI、Mistral、Poe、Character.AI、Cursor、Hugging Face、Midjourney、Suno、ElevenLabs、Runway
+export const AI_RULES = [
+  "DOMAIN-SUFFIX,openai.com",
+  "DOMAIN-SUFFIX,chatgpt.com",
+  "DOMAIN-SUFFIX,oaistatic.com",
+  "DOMAIN-SUFFIX,oaiusercontent.com",
+  "DOMAIN-SUFFIX,sora.com",
+  "DOMAIN-SUFFIX,anthropic.com",
+  "DOMAIN-SUFFIX,claude.ai",
+  "DOMAIN-SUFFIX,claude.com",
+  "DOMAIN-SUFFIX,claudeusercontent.com",
+  "DOMAIN-SUFFIX,gemini.google.com",
+  "DOMAIN-SUFFIX,aistudio.google.com",
+  "DOMAIN-SUFFIX,generativelanguage.googleapis.com",
+  "DOMAIN-SUFFIX,notebooklm.google",
+  "DOMAIN-SUFFIX,notebooklm.google.com",
+  "DOMAIN-SUFFIX,deepmind.google",
+  "DOMAIN-SUFFIX,deepmind.com",
+  "DOMAIN-SUFFIX,copilot.microsoft.com",
+  "DOMAIN,sydney.bing.com",
+  "DOMAIN-SUFFIX,githubcopilot.com",
+  "DOMAIN-SUFFIX,x.ai",
+  "DOMAIN-SUFFIX,grok.com",
+  "DOMAIN-SUFFIX,perplexity.ai",
+  "DOMAIN-SUFFIX,pplx.ai",
+  "DOMAIN-SUFFIX,meta.ai",
+  "DOMAIN-SUFFIX,mistral.ai",
+  "DOMAIN-SUFFIX,poe.com",
+  "DOMAIN-SUFFIX,character.ai",
+  "DOMAIN-SUFFIX,cursor.com",
+  "DOMAIN-SUFFIX,cursor.sh",
+  "DOMAIN-SUFFIX,huggingface.co",
+  "DOMAIN-SUFFIX,midjourney.com",
+  "DOMAIN-SUFFIX,suno.com",
+  "DOMAIN-SUFFIX,elevenlabs.io",
+  "DOMAIN-SUFFIX,runwayml.com",
+];
+// 国内 AI（DeepSeek、Kimi、豆包、通义、文心）和 Steam 下载：直连
+export const DIRECT_RULES = [
+  "DOMAIN-SUFFIX,deepseek.com",
+  "DOMAIN-SUFFIX,kimi.com",
+  "DOMAIN-SUFFIX,moonshot.cn",
+  "DOMAIN-SUFFIX,doubao.com",
+  "DOMAIN-SUFFIX,tongyi.aliyun.com",
+  "DOMAIN-SUFFIX,yiyan.baidu.com",
+  "DOMAIN-SUFFIX,steamcontent.com",
+  "DOMAIN-SUFFIX,steampipe.akamaized.net",
+  "DOMAIN,dl.steam.clngaa.com",
+  "DOMAIN,st.dl.eccdnx.com",
+  "DOMAIN,xz.pphimalayanrt.com",
+];
+
 export const CLASH_RULES = `rules:
-  - DOMAIN-SUFFIX,openai.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,chatgpt.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,oaistatic.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,oaiusercontent.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,anthropic.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,claude.ai,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,claude.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,claudeusercontent.com,${AUTO_GROUP}
-  - DOMAIN-SUFFIX,steamcontent.com,DIRECT
-  - DOMAIN-SUFFIX,steampipe.akamaized.net,DIRECT
-  - DOMAIN,dl.steam.clngaa.com,DIRECT
-  - DOMAIN,st.dl.eccdnx.com,DIRECT
-  - DOMAIN,xz.pphimalayanrt.com,DIRECT
-  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
-  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
-  - GEOIP,CN,DIRECT
-  - MATCH,${AUTO_GROUP}
+${[
+  ...AI_RULES.map((r) => `${r},${AUTO_GROUP}`),
+  ...DIRECT_RULES.map((r) => `${r},DIRECT`),
+  "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+  "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+  "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+  "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+  "GEOIP,CN,DIRECT",
+  `MATCH,${AUTO_GROUP}`,
+]
+  .map((r) => `  - ${r}`)
+  .join("\n")}
 `;
 
 

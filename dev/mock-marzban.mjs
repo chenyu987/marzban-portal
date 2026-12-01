@@ -57,6 +57,33 @@ const hosts = Object.fromEntries(
     ]),
 );
 
+// 入站在核心配置里的端口、伪装网站（中转入站和它落地的节点同一个伪装网站）。没记的按顺序给
+const inboundExtra = new Map();
+let coreRestarts = 0;
+function coreConfig() {
+  const inbounds = Object.entries(INBOUNDS).flatMap(([proto, tags]) =>
+    tags.map((tag, i) => {
+      const x = inboundExtra.get(tag) ?? { port: (proto === "vless" ? 443 : 1080) + i, sni: `${tag.replace(/ (RLY|TRY)$/g, "").replace(/ RLY$/, "").toLowerCase().replace(/\s+/g, "-")}.example.test` };
+      return {
+        tag,
+        listen: "0.0.0.0",
+        port: x.port,
+        protocol: proto,
+        settings: { clients: [], decryption: "none" },
+        streamSettings: proto === "vless" ? { network: "tcp", security: "reality", realitySettings: { show: false, dest: `${x.sni}:443`, serverNames: [x.sni], privateKey: "mock-private-key", shortIds: [""] } } : { network: "tcp" },
+      };
+    }),
+  );
+  return { log: { loglevel: "warning" }, inbounds, outbounds: [{ protocol: "freedom", tag: "DIRECT" }] };
+}
+// 照 Marzban 0.8.4 加入站：用户存的是「排除的入站」，新入站不在任何人的排除名单里，所以所有已有用户（开了这个协议的）自动都有；
+// 没有 Host 的入站自动生成一条 {SERVER_IP}
+function addInbound(protocol, tag) {
+  INBOUNDS[protocol] = [...new Set([...(INBOUNDS[protocol] ?? []), tag])];
+  for (const u of users.values()) if (u.proxies?.[protocol] && u.inbounds?.[protocol]) u.inbounds[protocol] = [...new Set([...u.inbounds[protocol], tag])];
+  hosts[tag] ??= [{ remark: `${tag} {USERNAME}`, address: "{SERVER_IP}", port: null, sni: null, host: null, path: null, security: "inbound_default", is_disabled: false }];
+}
+
 // 假 Cloudflare 的 DNS：一个域名，两条灰色云朵的节点记录、一条橙色云朵的网站记录
 const CF_ZONE = { id: "zone-example-test", name: "example.test" };
 const dnsRecords = new Map(
@@ -66,6 +93,67 @@ const dnsRecords = new Map(
     { id: "rec3", name: "www.example.test", type: "A", content: docIp(99), ttl: 1, proxied: true },
   ].map((r) => [r.id, r]),
 );
+
+// 假微林 MCP 的监测列表（照 2026-11-21 实测的 vxping_list_monitors 格式）：东京两条线路都好，大阪联通丢包多，
+// 一条加速线路（对不上任何节点）。POST /vx-mcp/fail?on=1 让它出错，模拟微林连不上
+const vxLayer = (bad) => Array.from({ length: 24 }, (_, i) => (i === bad ? "red" : i >= 20 ? "blue" : "green"));
+const vxText = () => Array.from({ length: 24 }, (_, i) => `2026-11-20 ${String(i).padStart(2, "0")}:23:49 可用性：高`);
+const vxMonitor = (id, name, destination, ip, avg, lost, bad = -1) => ({
+  id,
+  name,
+  destination,
+  kind: "cname",
+  model: "tcp",
+  location: name.endsWith("电信") ? "cn" : "cnc",
+  cname_ips: JSON.stringify({ v4: [ip], v6: [] }),
+  avg,
+  lost,
+  min: avg - 10,
+  max: avg + 40,
+  status: "ok",
+  trigger_list: [],
+  uptime_24h: { layer: vxLayer(bad), text: vxText() },
+});
+const vxMonitors = [
+  vxMonitor(1, "东京-电信", "n1.example.test:443", docIp(10), 180, 0),
+  vxMonitor(2, "东京-联通", "n1.example.test:443", docIp(10), 190, 2),
+  vxMonitor(3, "大阪-电信", "n2.example.test:444", docIp(20), 270, 8),
+  vxMonitor(4, "大阪-联通", "n2.example.test:444", docIp(20), 360, 30, 22),
+  vxMonitor(5, "加速大阪-电信", "relay.example.test:6005", docIp(40), 89, 0),
+  vxMonitor(6, "加速大阪-联通", "relay.example.test:6005", docIp(40), 90, 0),
+];
+let vxFail = false;
+
+// 假 vxping_chart（照 2026-11-21 实测格式：每条曲线开头一个标签，time 没有标签）。rt 0～5 = 3 小时～90 天，点数和间隔是估的
+const VX_SPAN = [
+  [12, 15],
+  [48, 15],
+  [96, 15],
+  [168, 60],
+  [180, 240],
+  [270, 480],
+];
+function vxChart(id, rt) {
+  const m = vxMonitors.find((x) => x.id === id);
+  const [n, gap] = VX_SPAN[rt] ?? VX_SPAN[0];
+  const end = Date.now() + 8 * 3600_000;
+  const time = [];
+  const avg = ["data1"];
+  const min = ["data2"];
+  const max = ["data3"];
+  const lost = ["data1"];
+  for (let i = 0; i < n; i++) {
+    const at = new Date(end - (n - 1 - i) * gap * 60_000).toISOString();
+    time.push(`${at.slice(5, 10)} ${at.slice(11, 16)}`);
+    const wave = Math.sin(i / 3 + id) * 0.25 + Math.sin(i / 11) * 0.15;
+    const a = Math.round(m.avg * (1 + wave));
+    avg.push(a);
+    min.push(Math.round(m.avg * 0.6));
+    max.push(Math.round(a * 2.4 + 200));
+    lost.push(Math.max(0, Math.round(m.lost + 8 * Math.sin(i / 4 + id))));
+  }
+  return { avg, lost, max, min, time };
+}
 
 const adminTokens = new Set();
 const users = new Map(); // username -> user
@@ -176,6 +264,28 @@ const server = http.createServer(async (req, res) => {
       }
     }
     return cf(404, null, [{ code: 7000, message: "No route for that URI" }]);
+  }
+
+  // 假微林 MCP（JSON-RPC），只实现 portal 用到的：initialize、notifications/initialized、tools/call vxping_list_monitors / vxping_chart
+  if (path === "/vx-mcp/fail" && req.method === "POST") {
+    vxFail = url.searchParams.get("on") === "1";
+    log(200);
+    return send(res, 200, { fail: vxFail });
+  }
+  if (path === "/vx-mcp/" && req.method === "POST") {
+    if (!/^Bearer \S+$/.test(req.headers.authorization ?? "")) return log(401), send(res, 401, { error: "unauthorized" });
+    if (vxFail) return log(502), send(res, 502, { error: "bad gateway" });
+    const msg = JSON.parse((await readBody(req)) || "{}");
+    if (msg.id === undefined) return log(202), res.writeHead(202).end();
+    const reply = (result) => (log(200), res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "mock-session" }), res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })));
+    if (msg.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "vxlink-mcp", version: "0.1.0" } });
+    if (msg.method === "tools/call" && msg.params?.name === "vxping_list_monitors") return reply({ content: [{ type: "text", text: JSON.stringify(vxMonitors) }] });
+    if (msg.method === "tools/call" && msg.params?.name === "vxping_chart") {
+      const { id, rt } = msg.params.arguments ?? {};
+      if (!vxMonitors.some((x) => x.id === id)) return reply({ content: [{ type: "text", text: "监测不存在" }], isError: true });
+      return reply({ content: [{ type: "text", text: JSON.stringify(vxChart(id, rt)) }] });
+    }
+    return reply({ content: [{ type: "text", text: `unknown tool ${msg.params?.name ?? msg.method}` }], isError: true });
   }
 
   if (req.method === "POST" && path === "/api/admin/token") {
@@ -291,8 +401,19 @@ const server = http.createServer(async (req, res) => {
 
     // ---- 批量操作和流量明细 ----
     if (path === "/api/users/expired" && (req.method === "GET" || req.method === "DELETE")) {
-      const before = Date.parse(`${url.searchParams.get("expired_before")}Z`) / 1000;
-      const names = [...users.values()].filter((u) => u.expire && u.expire < before).map((u) => u.username);
+      // 照 Marzban：两头都可以带时区；不带的当 UTC。没给 expired_after 就是 30 天前（真 Marzban 这时还会因为时区不一致报 500）
+      const at = (k) => {
+        const v = url.searchParams.get(k);
+        if (!v) return null;
+        return Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(v) ? v : `${v}Z`) / 1000;
+      };
+      const before = at("expired_before") ?? now();
+      const after = at("expired_after");
+      if (after === null && url.searchParams.get("expired_before") && !/(Z|[+-]\d\d:\d\d)$/.test(url.searchParams.get("expired_before"))) {
+        return log(500), send(res, 500, { detail: "can't compare offset-naive and offset-aware datetimes" });
+      }
+      const from = after ?? now() - 30 * 86400;
+      const names = [...users.values()].filter((u) => u.expire && u.expire < before && u.expire >= from).map((u) => u.username);
       if (req.method === "DELETE") for (const n of names) users.delete(n);
       log(200);
       return send(res, 200, names);
@@ -312,6 +433,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- 入站和 Host ----
+    // 只有假 Marzban 有：测试时临时加一个入站（比如新的中转节点），看后台能不能发现它、能不能从老客人身上去掉。重启就没了
+    if (path === "/api/_dev/inbound" && req.method === "POST") {
+      const { protocol = "vless", tag } = JSON.parse((await readBody(req)) || "{}");
+      if (!tag) return log(400), send(res, 400, { detail: "tag required" });
+      addInbound(protocol, tag);
+      return log(200), send(res, 200, INBOUNDS);
+    }
+    // 核心配置（照 Marzban 0.8.4 的 GET / PUT /api/core/config）。PUT 里多出来的入站和面板上加入站一样：所有已有用户都有、自动生成一条 {SERVER_IP} Host
+    if (path === "/api/core/config" && req.method === "GET") return log(200), send(res, 200, coreConfig());
+    if (path === "/api/core/config" && req.method === "PUT") {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      const tags = (body.inbounds ?? []).map((i) => i.tag);
+      if (new Set(tags).size !== tags.length) return log(400), send(res, 400, { detail: "duplicate inbound tag" });
+      const ports = (body.inbounds ?? []).map((i) => Number(i.port));
+      if (new Set(ports).size !== ports.length) return log(400), send(res, 400, { detail: "duplicate inbound port" });
+      for (const i of body.inbounds ?? []) {
+        const proto = i.protocol === "shadowsocks" ? "shadowsocks" : "vless";
+        inboundExtra.set(i.tag, { port: Number(i.port), sni: i.streamSettings?.realitySettings?.serverNames?.[0] ?? null });
+        if (!(INBOUNDS[proto] ?? []).includes(i.tag)) addInbound(proto, i.tag);
+      }
+      coreRestarts++;
+      return log(200), send(res, 200, coreConfig());
+    }
+    if (path === "/api/_dev/core-restarts" && req.method === "GET") return log(200), send(res, 200, { restarts: coreRestarts });
     if (path === "/api/inbounds" && req.method === "GET") {
       const out = {};
       for (const [proto, tags] of Object.entries(INBOUNDS)) out[proto] = tags.map((tag, i) => ({ tag, protocol: proto, network: "tcp", tls: proto === "vless" ? "reality" : "none", port: 443 + i }));

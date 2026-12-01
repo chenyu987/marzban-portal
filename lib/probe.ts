@@ -4,7 +4,7 @@
 // 配置是 Worker 的 secret PROBES，格式和 STANDBYS 一样：[{"name":"家里-联通","token":"一长串随机字符"}]
 // name 是检测机的名字（写上运营商，邮件里看得出是哪条线路发现的）
 
-import { parseTokenList, type StandbyConfig } from "./standby";
+import { parseTokenList, roleFor, type StandbyConfig } from "./standby";
 import { checkIPv4, switchable, type DnsRecord } from "./dns-switch";
 
 export const parseProbes = (raw: string | undefined | null): { probes: StandbyConfig[] } | { error: string } => {
@@ -35,6 +35,24 @@ export function probeTargets(
   }
   // 按字符编码排，不跟运行环境的语言设置走
   return [...out.values()].sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+}
+
+// 待命的备用机也让检测机顺便测一下（22 端口，待命时只开着它），自动切换时跳过国内连不上的备用机。
+// 正在顶替节点的不用另外测：它的域名已经在上面的列表里了
+export function standbyTargets(
+  standbys: { name: string; ip: string | null }[],
+  records: DnsRecord[],
+  hosts: Record<string, { address: string; port?: number | null; is_disabled?: boolean }[]>,
+  inbounds: { tag: string; port: number | string }[],
+): ProbeTarget[] {
+  const out: ProbeTarget[] = [];
+  for (const s of standbys) {
+    if (!s.ip) continue;
+    const r = roleFor(s.ip, records, hosts, inbounds);
+    if ("error" in r || r.names.length) continue;
+    out.push({ host: s.ip, port: 22, label: s.name });
+  }
+  return out;
 }
 
 // 检测机报上来的变化：连不上了（down）/ 恢复了（up）

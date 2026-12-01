@@ -31,6 +31,15 @@ describe("客户端", () => {
     expect(CLASH_RULES.indexOf("GEOIP,CN,DIRECT")).toBeLessThan(CLASH_RULES.indexOf("MATCH,"));
   });
 
+  it("主流海外 AI 都走节点，国内 AI 直连", () => {
+    for (const d of ["gemini.google.com", "copilot.microsoft.com", "grok.com", "perplexity.ai", "cursor.com"]) {
+      expect(CLASH_RULES).toContain(`DOMAIN-SUFFIX,${d},${AUTO_GROUP}`);
+    }
+    expect(CLASH_RULES).toContain("DOMAIN-SUFFIX,deepseek.com,DIRECT");
+    // 每条规则一行、两个空格缩进，YAML 才认
+    expect(CLASH_RULES.split("\n").slice(1, -1).every((l) => l.startsWith("  - "))).toBe(true);
+  });
+
   it("Steam 下载直连，不走节点（一个游戏几十 G）", () => {
     for (const r of ["DOMAIN-SUFFIX,steamcontent.com,DIRECT", "DOMAIN,dl.steam.clngaa.com,DIRECT", "DOMAIN,st.dl.eccdnx.com,DIRECT", "DOMAIN,xz.pphimalayanrt.com,DIRECT"]) {
       expect(CLASH_RULES).toContain(r);
