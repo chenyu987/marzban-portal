@@ -84,6 +84,7 @@ export default async function PlansPage({ searchParams }: { searchParams: Promis
           per: periodLabel(p.days, lang).per,
           price: price(p.price),
           amount: formatMoney(p.price).replace(/\.00$/, ""),
+          usd: p.priceUsd != null ? formatMoney(p.priceUsd).replace(/\.00$/, "") : null,
           fen: p.price,
           days: p.days,
           tag: tag ? tx(tag) : undefined,

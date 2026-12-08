@@ -14,6 +14,9 @@ export type Plan = {
   en?: string; // 英文名，客人切到 English 时显示，不写就显示 name
   group?: string; // 套餐页按这个分组显示，比如同一档位的月付、季付放一起
   price: number; // 价格，单位「分」
+  // 美元价格，单位「美分」。只用来在首页价格卡上切到「$ 美元」时显示，收款还是按 price。
+  // 所有在卖的套餐都写了才出现人民币 / 美元切换
+  priceUsd?: number;
   days: number; // 有效天数；续费时从原到期时间往后加（已过期就从现在算）
   dataGB: number | null; // 流量上限，null 表示不限
   // 流量多久清零一次：不写就是整个有效期一共 dataGB；month 表示每月 dataGB（Marzban 每 30 天自动清零）

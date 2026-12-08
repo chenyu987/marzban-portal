@@ -43,8 +43,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
   }
 
   // 每个档位一张价格卡，上面切周期（默认季付）；说明取价目表上那行
-  const money = (fen: number) => `${site.currency}${formatMoney(fen).replace(/\.00$/, "")}`;
+  const money = (fen: number, sym = site.currency) => `${sym}${formatMoney(fen).replace(/\.00$/, "")}`;
   const sale = forSale(site.plans);
+  // 所有在卖的套餐都写了美元价，价格卡上才出现人民币 / 美元切换
+  const hasUsd = sale.length > 0 && sale.every((p) => p.priceUsd != null);
   const names = [...new Set(sale.map((p) => p.group ?? p.name))];
   const groups: PricingGroup[] = names.map((g) => {
     const plans = sale.filter((p) => (p.group ?? p.name) === g);
@@ -57,12 +59,18 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
       badge: show?.highlight === "hot" ? "hot" : show?.highlight === "top" ? "top" : null,
       plans: plans.map((p) => {
         const months = Math.max(1, Math.round(p.days / 30));
-        const save = month.price * months - p.price;
+        const amounts = (price: number, monthPrice: number, sym?: string) => {
+          const save = monthPrice * months - price;
+          return {
+            price: money(price, sym),
+            perMonth: months > 1 ? money(Math.round(price / months), sym) : null,
+            save: months > 1 && save > 0 ? money(save, sym) : null,
+          };
+        };
         return {
           ...periodLabel(p.days, lang),
-          price: money(p.price),
-          perMonth: months > 1 ? money(Math.round(p.price / months)) : null,
-          save: months > 1 && save > 0 ? money(save) : null,
+          ...amounts(p.price, month.price),
+          usd: hasUsd ? amounts(p.priceUsd ?? 0, month.priceUsd ?? 0, "$") : null,
         };
       }),
     };

@@ -4,7 +4,7 @@ import { Fragment, useActionState, useEffect, useState } from "react";
 import { createOrder } from "../actions";
 import ContactSupport from "../ContactSupport";
 import { confirmSubmit } from "../ConfirmDialog";
-import { useT } from "../LangContext";
+import { useLang, useT } from "../LangContext";
 import { announceNewOrder } from "./PendingOrder";
 
 export type PlanGroup = {
@@ -13,8 +13,9 @@ export type PlanGroup = {
   lines: string[];
   accent?: boolean;
   highlight?: "hot" | "top";
-  // price：带币种的价格，确认框里用；amount：价目表上的数字；per：跟在价格后面的「/月」；fen：价格（分），用余额抵扣时算还要付多少
-  plans: { id: string; name: string; per: string; price: string; amount: string; fen: number; days: number; tag?: string }[];
+  // price：带币种的价格，确认框里用；amount：价目表上的数字；per：跟在价格后面的「/月」；fen：价格（分），用余额抵扣时算还要付多少；
+  // usd：美元价的数字，没配是 null。只用来显示，下单、付款都按人民币
+  plans: { id: string; name: string; per: string; price: string; amount: string; usd: string | null; fen: number; days: number; tag?: string }[];
 };
 
 // 价目表照 Canva 上的原版：一行一档，名字、说明、四个价格各占一格，格子之间有线。
@@ -22,7 +23,8 @@ export type PlanGroup = {
 
 // 套餐价目表。能买时每个价格格子都是一个按钮：鼠标移上去变色、价格放大、底部浮出「下单」；只用 transform 和绝对定位，不改格子大小，表格不会跳，点了先确认再下单。
 // 有余额时默认勾选「用余额抵扣」：余额够付全款就马上开通；不够就抵扣一部分，剩下的转账。
-// 没配收款码时只能靠余额付全款；既没收款码也没余额时只是价目表
+// 没配收款码时只能靠余额付全款；既没收款码也没余额时只是价目表。
+// 所有套餐都配了美元价时，表格上面能切「¥ 人民币 / $ 美元」（英文界面默认美元），只换显示的数字，下单还是按人民币
 export default function OrderForm({
   groups,
   subscriptions,
@@ -44,6 +46,9 @@ export default function OrderForm({
   const [state, action, pending] = useActionState(createOrder, undefined);
   const [useBalance, setUseBalance] = useState(balance > 0);
   const t = useT();
+  const lang = useLang();
+  const hasUsd = groups.length > 0 && groups.every((g) => g.plans.every((p) => p.usd != null));
+  const [usd, setUsd] = useState(hasUsd && lang === "en");
   const renewText = (label: string) => t(`给订阅 ${label} 续期`, `Renew subscription ${label}`);
   const deduct = useBalance ? balance : 0;
   const canOrder = canTransfer || balance > 0;
@@ -129,6 +134,15 @@ export default function OrderForm({
       {state?.support && <ContactSupport />}
       {state?.ok && (!state.orderId || openOrderIds.includes(state.orderId)) && <div role="alert" className="alert alert-success alert-soft">{state.ok}</div>}
 
+      {hasUsd && (
+        <div role="tablist" aria-label={t("币种", "Currency")} className="tabs tabs-box tabs-sm w-fit self-end">
+          {[false, true].map((u) => (
+            <button key={String(u)} type="button" role="tab" aria-selected={u === usd} className={`tab ${u === usd ? "tab-active" : ""}`} onClick={() => setUsd(u)}>
+              {u ? t("$ 美元", "$ USD") : t("¥ 人民币", "¥ CNY")}
+            </button>
+          ))}
+        </div>
+      )}
       {canOrder && <p className="text-center text-sm text-base-content/60 sm:hidden">{t("点价格就能下单", "Tap a price to order")}</p>}
       <div data-testid="plan-table" className="grid grid-cols-4 gap-px overflow-hidden rounded-box border border-base-300 bg-base-300 max-sm:border-[1.5px] max-sm:border-base-content/45 sm:auto-rows-fr sm:grid-cols-[6rem_1.7fr_repeat(4,1fr)]">
         {groups.map((g, gi) => {
@@ -163,7 +177,7 @@ export default function OrderForm({
                   <>
                     {p.tag && <span className="text-xs leading-tight text-error">{p.tag}</span>}
                     <span className={`whitespace-nowrap ${top ? "font-bold text-error" : ""}`}>
-                      {p.amount}
+                      {usd && p.usd != null ? `$${p.usd}` : p.amount}
                       {p.per}
                     </span>
                   </>
@@ -200,6 +214,7 @@ export default function OrderForm({
           );
         })}
       </div>
+      {usd && <p className="text-center text-sm text-base-content/60">{t("美元价格供参考，下单后按人民币价格付款", "USD prices are for reference; orders are paid at the CNY price")}</p>}
     </form>
   );
 }
