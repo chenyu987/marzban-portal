@@ -32,6 +32,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const theme = themeAttr(parseTheme((await cookies()).get(THEME_COOKIE)?.value));
   return (
     <html lang={LOCALE[lang]} data-theme={theme}>
+      <head>
+        {/* 带 cookie 取 manifest：后台域名前面有 Cloudflare Access，不带会被挡，装成 App 后图标变成「管」字。见 app/manifest.webmanifest/route.ts */}
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+      </head>
       <body className="flex min-h-screen flex-col bg-base-200">
         <SiteProvider value={publicSite}>
         <LangProvider value={lang}>
