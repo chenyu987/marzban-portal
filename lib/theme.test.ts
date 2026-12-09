@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTheme, themeAttr } from "./theme";
+import { pageThemeColor, parseTheme, themeAttr } from "./theme";
 
 describe("theme", () => {
   it("cookie 里只认 light / dark，别的都当跟随系统", () => {
@@ -13,5 +13,16 @@ describe("theme", () => {
     expect(themeAttr("light")).toBe("brand");
     expect(themeAttr("dark")).toBe("brand-dark");
     expect(themeAttr("system")).toBeUndefined();
+  });
+});
+
+describe("pageThemeColor", () => {
+  it("选了深 / 浅就用对应底色，跟随系统时按系统分两种", () => {
+    expect(pageThemeColor("dark")).toBe("#0c1019");
+    expect(pageThemeColor("light")).toBe("#f4f7fc");
+    expect(pageThemeColor("system")).toEqual([
+      { media: "(prefers-color-scheme: light)", color: "#f4f7fc" },
+      { media: "(prefers-color-scheme: dark)", color: "#0c1019" },
+    ]);
   });
 });

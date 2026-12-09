@@ -11,3 +11,14 @@ export function parseTheme(v: string | null | undefined): Theme {
 export function themeAttr(theme: Theme): string | undefined {
   return theme === "light" ? "brand" : theme === "dark" ? "brand-dark" : undefined;
 }
+
+// 后台装成 App 后标题栏的颜色：和页面底色（globals.css 的 base-200）一样，不用品牌蓝，免得太醒目。
+// 选了深 / 浅就只给一种；跟随系统时按系统深色模式分两种
+const BASE_200 = { light: "#f4f7fc", dark: "#0c1019" };
+export function pageThemeColor(theme: Theme): string | { media: string; color: string }[] {
+  if (theme !== "system") return BASE_200[theme];
+  return [
+    { media: "(prefers-color-scheme: light)", color: BASE_200.light },
+    { media: "(prefers-color-scheme: dark)", color: BASE_200.dark },
+  ];
+}
