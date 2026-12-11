@@ -8,10 +8,10 @@ import type { T } from "@/lib/i18n";
 
 // 不输字时列出各个页面，当快捷跳转用
 const pages = (t: T): SearchHit[] => [
-  { group: "page", title: t("订单", "Orders"), sub: t("待处理和全部订单", "To-do and all orders"), href: "/admin" },
-  { group: "page", title: t("客人", "Customers"), sub: "", href: "/admin/customers" },
   { group: "page", title: t("订阅", "Subscriptions"), sub: t("Marzban 用户", "Marzban users"), href: "/admin/users" },
   { group: "page", title: t("新建订阅", "New subscription"), sub: "", href: "/admin/users/new" },
+  { group: "page", title: t("客人", "Customers"), sub: "", href: "/admin/customers" },
+  { group: "page", title: t("订单", "Orders"), sub: t("待处理和全部订单", "To-do and all orders"), href: "/admin/orders" },
   { group: "page", title: t("兑换码", "Codes"), sub: "", href: "/admin/codes" },
   { group: "page", title: t("节点", "Nodes"), sub: "", href: "/admin/nodes" },
   { group: "page", title: "Host", sub: "", href: "/admin/hosts" },

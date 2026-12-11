@@ -173,7 +173,7 @@ export default async function CodesPage({ searchParams }: { searchParams: Promis
                           {r.order_id === null ? (
                             t("免费体验，不记订单", "free trial, no order")
                           ) : (
-                            <Link href={`/admin?view=all&q=${r.order_no ?? r.order_id}`} className="link link-hover">
+                            <Link href={`/admin/orders?view=all&q=${r.order_no ?? r.order_id}`} className="link link-hover">
                               {t("订单", "Order")} {formatOrderNo(r.order_no)}
                             </Link>
                           )}

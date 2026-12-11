@@ -224,7 +224,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
 
       <div className="mt-8 mb-2 flex items-center justify-between">
         <h2 className="text-lg font-bold">{t(`订单（${orders.results.length}）`, `Orders (${orders.results.length})`)}</h2>
-        <Link href={`/admin?view=all&q=${encodeURIComponent(c.email)}`} className="link link-hover text-sm">
+        <Link href={`/admin/orders?view=all&q=${encodeURIComponent(c.email)}`} className="link link-hover text-sm">
           {t("在订单页里看", "View in Orders")}
         </Link>
       </div>
@@ -248,7 +248,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               {orders.results.map((o) => (
                 <tr key={o.id}>
                   <td className="font-mono whitespace-nowrap">
-                    <Link href={`/admin?view=all&q=${o.no ?? o.id}`} className="link link-hover">
+                    <Link href={`/admin/orders?view=all&q=${o.no ?? o.id}`} className="link link-hover">
                       {formatOrderNo(o.no)}
                     </Link>
                   </td>

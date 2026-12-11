@@ -66,7 +66,7 @@ export async function adminSearch(raw: string): Promise<SearchHit[]> {
     hits.push({ group: "sub", title: u.username, sub: u.note ? t(`备注 ${u.note}`, `Note: ${u.note}`) : t("Marzban 用户", "Marzban user"), href: `/admin/users/${encodeURIComponent(u.username)}` });
   }
   for (const o of orders.results) {
-    hits.push({ group: "order", title: t(`订单 ${formatOrderNo(o.no)}`, `Order ${formatOrderNo(o.no)}`), sub: who(o), href: `/admin?view=all&q=${o.no}` });
+    hits.push({ group: "order", title: t(`订单 ${formatOrderNo(o.no)}`, `Order ${formatOrderNo(o.no)}`), sub: who(o), href: `/admin/orders?view=all&q=${o.no}` });
   }
   return hits;
 }

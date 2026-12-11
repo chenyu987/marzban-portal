@@ -33,7 +33,7 @@ function Target({ action, target }: { action: string; target: string | null }) {
     );
   }
   const order = /^订单 ([\d-]+)$/.exec(target);
-  if (order) return <Link href={`/admin?view=all&q=${order[1].replace("-", "")}`} className="link link-hover">{target}</Link>;
+  if (order) return <Link href={`/admin/orders?view=all&q=${order[1].replace("-", "")}`} className="link link-hover">{target}</Link>;
   if (action.startsWith("user.")) return <SubLink username={target} />;
   if (["balance.adjust", "password.reset_link", "subscription.bind", "subscription.auto_bind"].includes(action))
     return <Link href={`/admin/customers?q=${encodeURIComponent(target)}`} className="link link-hover">{target}</Link>;

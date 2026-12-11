@@ -116,7 +116,7 @@ export default async function OrdersTable({ sp }: { sp: Record<string, string | 
   return (
     <>
       <FilterBar
-        base="/admin?view=all"
+        base="/admin/orders?view=all"
         active={active}
         summary={
           <span data-testid="orders-summary">
@@ -212,7 +212,7 @@ export default async function OrdersTable({ sp }: { sp: Record<string, string | 
         </ResizableTable>
         {rows.results.length === 0 && <p className="p-4 text-sm text-base-content/60">{active ? t("没有符合条件的订单。", "No matching orders.") : t("还没有订单。", "No orders yet.")}</p>}
       </div>
-      <Pager base="/admin" params={params} page={page} pageSize={PAGE_SIZE} total={sum?.n ?? 0} />
+      <Pager base="/admin/orders" params={params} page={page} pageSize={PAGE_SIZE} total={sum?.n ?? 0} />
     </>
   );
 }

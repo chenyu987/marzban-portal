@@ -6,6 +6,8 @@ import { getSystem, listUsers, type MarzbanUser, type SystemStats, type UserStat
 import { formatBytes, formatExpire, statusLabel } from "@/lib/format";
 import { expireRelative, LOCAL_SORTS, ONLINE_WINDOWS, onlineState, onlineWindowLabel, onlineWithin, parseOnlineWindow, parsePageSize, sortByOnline, PAGE_SIZES, SORTS, sortLabels, STATUS_FILTERS } from "@/lib/admin-users";
 import AdminHeader from "../AdminHeader";
+import Overview from "../Overview";
+import PeopleTabs from "../PeopleTabs";
 import { CustomerLink } from "../Links";
 import { CopyText } from "../CopyButton";
 import { findPlan } from "@/lib/plans";
@@ -36,6 +38,8 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   const page = Math.max(1, Number.parseInt(str("page"), 10) || 1);
   const PAGE_SIZE = str("size") ? parsePageSize(str("size")) : defaultSize;
   const online = parseOnlineWindow(str("online"));
+  // 「没绑网站账号的」：老客人的订阅、或者谁都没认领的。绑定记录在本地库，要先拿全部订阅再筛
+  const unbound = str("owner") === "none";
 
   let data: { users: MarzbanUser[]; total: number } | null = null;
   let system: SystemStats | null = null;
@@ -43,9 +47,13 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   try {
     // 按在线筛、按最近在线排：Marzban 的接口都不认，先把（符合别的条件的）全部取回来，在这里筛、排完再分页。订阅不多，一次取得完
     const localSort = LOCAL_SORTS.includes(sort);
-    const fetchUsers = online || localSort
+    const bound = unbound
+      ? new Set((await db().prepare("SELECT marzban_username FROM subscriptions").all<{ marzban_username: string }>()).results.map((r) => r.marzban_username))
+      : null;
+    const fetchUsers = online || localSort || bound
       ? listUsers({ offset: 0, limit: 5000, search: q || undefined, status, sort: localSort ? undefined : sort }).then((all) => {
           let hit = online ? all.users.filter((u) => onlineWithin(u.online_at, Date.now(), online)) : all.users;
+          if (bound) hit = hit.filter((u) => !bound.has(u.username));
           if (localSort) hit = sortByOnline(hit);
           return { users: hit.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), total: hit.length };
         })
@@ -90,6 +98,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
     if (q) qs.set("q", q);
     if (status) qs.set("status", status);
     if (online) qs.set("online", String(online));
+    if (unbound) qs.set("owner", "none");
     if (sort !== defaultSort) qs.set("sort", sort);
     if (PAGE_SIZE !== defaultSize) qs.set("size", String(PAGE_SIZE));
     if (p > 1) qs.set("page", String(p));
@@ -97,14 +106,15 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
     return `/admin/users${s ? `?${s}` : ""}`;
   };
   const now = Date.now();
+  // 后台首页就是这页：没带筛选、翻页时，顶上放一排总览数字
+  const home = Object.keys(sp).length === 0;
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-16">
       <AdminHeader email={admin.email} />
-      <div className="mt-4 mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold">{t("订阅", "Subscriptions")}</h1>
-        </div>
+      {home && <Overview />}
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-2">
+        <PeopleTabs active="subs" />
         <Link href="/admin/users/new" className="btn btn-primary btn-sm">
           {t("新建订阅", "New subscription")}
         </Link>
@@ -112,12 +122,15 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
 
       {system && (
         <div className="stats stats-vertical mb-4 w-full bg-base-100 shadow-sm sm:stats-horizontal">
-          <div className="stat">
-            <div className="stat-title">{t("在用 / 全部订阅", "Active / all subscriptions")}</div>
-            <div className="stat-value text-2xl">
-              {system.users_active} / {system.total_user}
+          {/* 首页顶上的总览已经有这个数了，不重复 */}
+          {!home && (
+            <div className="stat">
+              <div className="stat-title">{t("在用 / 全部订阅", "Active / all subscriptions")}</div>
+              <div className="stat-value text-2xl">
+                {system.users_active} / {system.total_user}
+              </div>
             </div>
-          </div>
+          )}
           <div className="stat">
             <div className="stat-title">{t("总流量", "Total traffic")}</div>
             <div className="stat-value text-2xl">{formatBytes(system.incoming_bandwidth + system.outgoing_bandwidth)}</div>
@@ -153,6 +166,10 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           ))}
         </select>
         <input name="q" defaultValue={q} placeholder={t("订阅名或备注", "Name or note")} className="input input-sm w-48" />
+        <select name="owner" defaultValue={unbound ? "none" : ""} className="select select-sm w-44" aria-label={t("客人", "Customer")}>
+          <option value="">{t("不限客人", "Any customer")}</option>
+          <option value="none">{t("没绑网站账号的", "No site account")}</option>
+        </select>
         <select name="status" defaultValue={status ?? ""} className="select select-sm w-36" aria-label={t("状态", "Status")}>
           <option value="">{t("全部状态", "All statuses")}</option>
           {STATUS_FILTERS.map((s) => (

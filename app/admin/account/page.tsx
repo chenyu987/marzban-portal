@@ -118,7 +118,7 @@ export default async function AdminAccountPage() {
 
         <Section
           title={t("登录中的设备", "Signed-in devices")}
-          desc={t("后台登录 12 小时后自动失效。看到不认识的设备，退出它并改密码。", "Admin sessions expire after 12 hours. If you see a device you don't recognise, log it out and change your password.")}
+          desc={t("后台登录 30 天后自动失效。看到不认识的设备，退出它并改密码。", "Admin sessions expire after 30 days. If you see a device you don't recognise, log it out and change your password.")}
           testid="admin-sessions"
         >
           <ul className="divide-y divide-base-300">

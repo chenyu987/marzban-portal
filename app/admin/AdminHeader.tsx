@@ -9,13 +9,12 @@ import CommandPalette from "./CommandPalette";
 import { useT } from "../LangContext";
 import type { T } from "@/lib/i18n";
 
-// 后台导航按用途分三组：日常（订单、客人、Marzban 用户、兑换码）、线路（节点、分档、Host、域名）、记录（日志）。
+// 后台导航按用途分三组：日常（订阅（后台首页；客人也在这里，页面顶上的标签切换）、订单、兑换码）、线路（节点、分档、Host、域名）、记录（日志）。
 // 当前页高亮；宽屏摆在顶部，太窄时横向滑动不换行；手机上和客人页一样是右上角的整屏菜单（见 MobileMenu.tsx）
 const groups = (t: T): { href: string; label: string }[][] => [
   [
-    { href: "/admin", label: t("订单", "Orders") },
-    { href: "/admin/customers", label: t("客人", "Customers") },
     { href: "/admin/users", label: t("订阅", "Subscriptions") },
+    { href: "/admin/orders", label: t("订单", "Orders") },
     { href: "/admin/codes", label: t("兑换码", "Codes") },
   ],
   [
@@ -34,11 +33,13 @@ export default function AdminHeader({ email }: { email: string }) {
   const MENU_LINKS = [...GROUPS.flat(), { href: "/admin/account", label: t("账户", "Account") }];
   const MENU_LABELS = { menu: t("菜单", "Menu"), open: t("打开菜单", "Open menu"), close: t("关闭菜单", "Close menu"), logout: t("退出", "Log out") };
   const [open, setOpen] = useMenuOpen();
-  const active = (href: string) => (href === "/admin" ? path === "/admin" : path === href || path.startsWith(`${href}/`));
+  // 客人页和订阅页是同一个入口
+  const under = (href: string, p: string) => p === href || p.startsWith(`${href}/`);
+  const active = (href: string) => under(href, path) || (href === "/admin/users" && under("/admin/customers", path));
   return (
     <>
       <header className="sticky top-0 z-10 -mx-4 mb-2 flex items-center gap-2 border-b border-base-300 bg-base-200/90 px-4 py-2 backdrop-blur">
-        <Link href="/admin" className="mr-1 flex shrink-0 items-center gap-2 text-lg font-bold">
+        <Link href="/admin/users" className="mr-1 flex shrink-0 items-center gap-2 text-lg font-bold">
           <Logo size={26} />
           {t("管理后台", "Admin")}
         </Link>

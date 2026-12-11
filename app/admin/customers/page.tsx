@@ -5,6 +5,7 @@ import { db } from "@/lib/env";
 import { formatDate, formatMoney, normalizeSubCode } from "@/lib/format";
 import { site } from "@/site.config";
 import AdminHeader from "../AdminHeader";
+import PeopleTabs from "../PeopleTabs";
 import { CustomerLink, SubLink } from "../Links";
 import BindButton from "../BindButton";
 import { FilterBar, Pager, pageOf, param } from "../ui";
@@ -86,10 +87,10 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16">
+    <div className="mx-auto max-w-6xl px-4 pb-16">
       <AdminHeader email={admin.email} />
-      <div className="mt-4 mb-1 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-bold">{t("客人", "Customers")}</h1>
+      <div className="mt-4">
+        <PeopleTabs active="customers" />
       </div>
       <FilterBar
         base="/admin/customers"

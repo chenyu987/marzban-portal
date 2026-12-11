@@ -252,7 +252,7 @@ test("订阅没绑客人、也找不到这个微信号的客人：管理员先�
   await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
   await admin.getByPlaceholder("密码").fill(adminPassword);
   await admin.getByRole("button", { name: "登录" }).click();
-  await expect(admin).toHaveURL(/\/admin$/);
+  await expect(admin).toHaveURL(/\/admin\/users$/);
   await admin.goto(`/admin/users/${sub}`);
   await admin.getByLabel("绑到客人").fill(wechat);
   await admin.getByRole("button", { name: "绑到这个客人" }).click();
@@ -490,7 +490,7 @@ test("管理员删除客人：名下订阅从 Marzban 删掉，账号注销，�
   await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
   await admin.getByPlaceholder("密码").fill(adminPassword);
   await admin.getByRole("button", { name: "登录" }).click();
-  await expect(admin).toHaveURL(/\/admin$/);
+  await expect(admin).toHaveURL(/\/admin\/users$/);
   await admin.goto(`/admin/customers/${id}`);
   // 输错邮箱不删
   admin.once("dialog", (d) => d.accept("wrong@example.test"));
@@ -1027,7 +1027,7 @@ ${adminPassword}
   await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
   await admin.getByPlaceholder("密码").fill(adminPassword);
   await admin.getByRole("button", { name: "登录" }).click();
-  await expect(admin).toHaveURL(/\/admin$/);
+  await expect(admin).toHaveURL(/\/admin\/users$/);
   try {
     // 第一次打开：按 site.config 的 tierSeed 生成，假 Marzban 的三个入站三档都勾
     await admin.goto("/admin/tiers");
@@ -1270,7 +1270,9 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await expect(admin.getByText("邮箱或密码不对")).toBeVisible();
   await admin.getByPlaceholder("密码").fill(adminPassword);
   await admin.getByRole("button", { name: "登录" }).click();
-  await expect(admin).toHaveURL(/\/admin$/);
+  await expect(admin).toHaveURL(/\/admin\/users$/);
+  await admin.getByRole("banner").getByRole("link", { name: "订单" }).click();
+  await expect(admin).toHaveURL(/\/admin\/orders$/);
 
   // 第一张：已开通、待对账，看得到付款方式和付款人，确认到账
   const firstCard = admin.getByTestId("unverified-order").filter({ hasText: `订单 ${first}` });
@@ -1409,10 +1411,10 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await expect(admin.getByTestId("node-links").getByRole("button", { name: "复制" }).first()).toBeVisible();
 
     // 全部订单：按状态筛、按订单号搜，客人和订阅能点进去
-  await admin.goto("/admin?view=all&status=cancelled");
+  await admin.goto("/admin/orders?view=all&status=cancelled");
   await expect(admin.getByTestId("orders-summary")).toContainText("已付款");
   for (const row of await admin.getByTestId("order-row").all()) await expect(row).toContainText("已取消");
-  await admin.goto(`/admin?view=all&q=${second}`);
+  await admin.goto(`/admin/orders?view=all&q=${second}`);
   await expect(admin.getByTestId("order-row")).toHaveCount(1);
   // 订单表里的微信号、邮箱点了是复制，去客人页走订阅链接旁边的客人列表
   await admin.goto(`/admin/customers?q=${encodeURIComponent(customer)}`);
@@ -1427,9 +1429,9 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await expect(adminMenu).toHaveCount(0);
   await expect(admin.getByRole("banner").getByRole("link", { name: "客人" })).toBeHidden();
   await admin.getByRole("button", { name: "打开菜单" }).click();
-  for (const name of ["订单", "客人", "订阅", "兑换码", "节点", "Host", "日志", "账户"]) await expect(adminMenu.getByRole("link", { name })).toBeVisible();
+  for (const name of ["订阅", "订单", "兑换码", "节点", "Host", "日志", "账户"]) await expect(adminMenu.getByRole("link", { name })).toBeVisible();
   await expect(adminMenu.getByRole("button", { name: "退出" })).toBeVisible();
-  await expect(adminMenu.getByRole("link", { name: "订单" })).toHaveAttribute("aria-current", "page");
+  await expect(adminMenu.getByRole("link", { name: "订阅" })).toHaveAttribute("aria-current", "page");
   await adminMenu.getByRole("link", { name: "兑换码" }).click();
   await expect(admin).toHaveURL(/\/admin\/codes/);
   await expect(adminMenu).toHaveCount(0);
@@ -1577,7 +1579,7 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await admin.getByRole("button", { name: "重启 Xray" }).click();
   await expect(admin.getByText("Xray 已重启")).toBeVisible();
 
-  // 首页总览：一排数字，待处理订单能点进去
+  // 首页（订阅页）总览：一排数字，待处理订单能点进去
   await admin.goto("/admin");
   await expect(admin.getByTestId("overview")).toContainText("本月成交");
   await expect(admin.getByTestId("overview")).toContainText("出错的节点");
@@ -1664,8 +1666,12 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
 
   // ⌘K 全局搜索：搜客人邮箱，回车跳到客人详情；不输字时能当页面跳转用
   await admin.goto("/admin");
-  await admin.keyboard.press("ControlOrMeta+k");
   const palette = admin.getByRole("dialog", { name: "全局搜索" });
+  // 首页是订阅页（要查 Marzban，加载慢一点）：页面脚本没跑起来前按键没反应，按到弹出来为止
+  await expect(async () => {
+    if (!(await palette.isVisible())) await admin.keyboard.press("ControlOrMeta+k");
+    await expect(palette).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await expect(palette.getByTestId("search-results")).toContainText("我的账户");
   await palette.getByLabel("搜索内容").fill(customer);
   await expect(palette.getByTestId("search-results")).toContainText("客人");
@@ -1711,7 +1717,7 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await admin2.getByPlaceholder("管理员邮箱").fill(adminEmail);
   await admin2.getByPlaceholder("密码").fill(adminPassword);
   await admin2.getByRole("button", { name: "登录" }).click();
-  await expect(admin2).toHaveURL(/\/admin$/);
+  await expect(admin2).toHaveURL(/\/admin\/users$/);
   await admin.goto("/admin/account");
   const sessionsCard = admin.getByTestId("admin-sessions");
   await expect(sessionsCard.getByText("这台设备")).toBeVisible();
@@ -1744,7 +1750,7 @@ test("管理后台：登录、确认和取消订单、客人管理、兑换码�
   await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
   await admin.getByPlaceholder("密码").fill(newPassword);
   await admin.getByRole("button", { name: "登录" }).click();
-  await expect(admin).toHaveURL(/\/admin$/);
+  await expect(admin).toHaveURL(/\/admin\/users$/);
   await ctx.close();
 });
 
@@ -1768,7 +1774,7 @@ test("后台节点页：每个节点右下角显示微林监测，对不上节�
     await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
     await admin.getByPlaceholder("密码").fill(adminPassword);
     await admin.getByRole("button", { name: "登录" }).click();
-    await expect(admin).toHaveURL(/\/admin$/);
+    await expect(admin).toHaveURL(/\/admin\/users$/);
 
     await admin.goto("/admin/nodes");
     await expect(admin.getByTestId("vx-status")).toHaveAttribute("data-state", "ok");
@@ -1870,7 +1876,7 @@ test("被墙后自动切换：微林两条线路都报丢包，域名自动切�
     await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
     await admin.getByPlaceholder("密码").fill(adminPassword);
     await admin.getByRole("button", { name: "登录" }).click();
-    await expect(admin).toHaveURL(/\/admin$/);
+    await expect(admin).toHaveURL(/\/admin\/users$/);
     await admin.goto("/admin/dns");
     await expect(admin.getByTestId("failover-mode")).toHaveAttribute("data-mode", "on");
     await expect(admin.getByTestId("failover-sources")).toContainText("微林-电信");
@@ -1899,7 +1905,7 @@ test("加速试用的试用版节点：勾中转、开始活动时自动建试�
   await admin.getByPlaceholder("管理员邮箱").fill(adminEmail);
   await admin.getByPlaceholder("密码").fill(adminPassword);
   await admin.getByRole("button", { name: "登录" }).click();
-  await expect(admin).toHaveURL(/\/admin$/);
+  await expect(admin).toHaveURL(/\/admin\/users$/);
   type Hosts = Record<string, { remark: string; address: string; port: number | null; is_disabled: boolean }[]>;
   const hosts = async () => (await mockMarzban("GET", "/hosts")) as unknown as Hosts;
   const restarts = async () => ((await mockMarzban("GET", "/_dev/core-restarts")) as unknown as { restarts: number }).restarts;

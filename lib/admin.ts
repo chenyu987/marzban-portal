@@ -11,7 +11,8 @@ import { verifyAccessJwt } from "./access";
 import { site } from "../site.config";
 
 const COOKIE = "asid";
-const TTL = 12 * 3600;
+// 登录一次管 30 天：前面还有 Cloudflare Access 挡着；丢了设备在「我的账户」里退出其他设备
+const TTL = 30 * 86400;
 const SEEN_EVERY = 5 * 60;
 
 // sid：这次登录（admin_sessions.id，token 的哈希），账户页用来标出「这台设备」、退出别的设备
