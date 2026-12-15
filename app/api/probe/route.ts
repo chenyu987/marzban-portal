@@ -7,7 +7,7 @@ import { env, nowSec } from "@/lib/env";
 import { encodeState, stateTarget } from "@/lib/failover";
 import { failoverMode, runFailover } from "@/lib/failover-run";
 import { upsertLogRow } from "@/lib/log-row";
-import { canSendMail, sendMail } from "@/lib/mail";
+import { sendAdminMail } from "@/lib/mail";
 import { sendPush } from "@/lib/push";
 import { parseEvents, parseProbes, probeMail, probeTargets, standbyTargets } from "@/lib/probe";
 import { findStandby } from "@/lib/standby";
@@ -57,10 +57,14 @@ export async function POST(req: Request) {
       await upsertLogRow(actor, "probe.state", stateTarget(me.name, e.host), encodeState({ down: e.state === "down", ip, since: Math.min(e.since || now, now) }));
     }
     const mail = probeMail(me.name, events, now, site.admin.url ?? null);
-    if (mail && canSendMail() && site.contactEmail) await sendMail(site.contactEmail, mail.subject, mail.text);
-    // 同时推到微信（Server酱，没配就不推）：被墙往往在晚上，邮件不一定马上看到。
-    // 免费每天只有 5 条：开了自动切换时只发邮件，微信留给自动切换的「要切 / 已切 / 没切成」
-    if (mail && failoverMode() === "off") await sendPush(mail.subject, mail.text);
+    // 单条来源的「疑似被墙 / 已恢复」：开了自动切换（notify / on）时只记日志，不发邮件也不推微信。
+    // 所有来源都报时，自动切换会自己发「已自动切换 / 只提醒 / 请手动处理」；单条线路常因拥堵误报
+    // （晚高峰某条线路常报 50～65% 丢包，一条一封会把管理员邮箱刷屏）。没开自动切换时没人替管理员判断，照旧每条都发
+    // 发的话同时推到微信（Server酱，没配就不推）：被墙往往在晚上，邮件不一定马上看到
+    if (mail && failoverMode() === "off") {
+      await sendAdminMail(mail.subject, mail.text);
+      await sendPush(mail.subject, mail.text);
+    }
   }
 
   // 查不到就让检测机继续用上次的列表。还是回 200：上面的变化已经收到、邮件已经发了，检测机不用重发

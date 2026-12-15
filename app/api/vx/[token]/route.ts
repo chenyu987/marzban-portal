@@ -7,7 +7,7 @@ import { env, nowSec } from "@/lib/env";
 import { encodeState, stateTarget } from "@/lib/failover";
 import { failoverMode, runFailover } from "@/lib/failover-run";
 import { upsertLogRow } from "@/lib/log-row";
-import { canSendMail, sendMail } from "@/lib/mail";
+import { sendAdminMail } from "@/lib/mail";
 import { sendPush } from "@/lib/push";
 import { findStandby } from "@/lib/standby";
 import { lineState, type LineState } from "@/lib/standby-state";
@@ -61,9 +61,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
           site.admin.url ? `\n\n去后台：${site.admin.url}/admin/dns` : ""
         }`
       : `${label}（${a.host}${a.port ? `:${a.port}` : ""}）：微林「${a.name}」报恢复，现在 ${a.value}。`;
-  if (canSendMail() && site.contactEmail) await sendMail(site.contactEmail, title, text);
-  // Server酱免费每天只有 5 条：开了自动切换时，单条线路的告警只发邮件，微信留给「要切 / 已切 / 没切成」
-  if (failoverMode() === "off") await sendPush(title, text);
+  // 单条来源的「疑似被墙 / 已恢复」：开了自动切换（notify / on）时只记日志，不发邮件也不推微信。
+  // 所有来源都报时，自动切换会自己发「已自动切换 / 只提醒 / 请手动处理」；单条线路常因拥堵误报
+  // （晚高峰某条线路常报 50～65% 丢包，一条一封会把管理员邮箱刷屏）。没开自动切换时没人替管理员判断，照旧每条都发
+  if (failoverMode() === "off") {
+    await sendAdminMail(title, text);
+    await sendPush(title, text);
+  }
 
   if (state)
     try {

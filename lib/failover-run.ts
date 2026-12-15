@@ -7,7 +7,7 @@ import { checkIPv4, inZone } from "./dns-switch";
 import { db, env, nowSec } from "./env";
 import { decodeState, EVENT_TTL, parseFailoverMode, PER_HOST_WINDOW, planFailover, splitStateTarget, type FailoverAction, type SourceState } from "./failover";
 import { readLogRows } from "./log-row";
-import { canSendMail, sendMail } from "./mail";
+import { sendAdminMail } from "./mail";
 import { parseProbes } from "./probe";
 import { sendPush } from "./push";
 import { roleText } from "./standby";
@@ -21,7 +21,7 @@ export const failoverMode = () => parseFailoverMode((env() as unknown as { AUTO_
 
 async function tell(title: string, text: string) {
   const body = site.admin.url ? `${text}\n\n去后台：${site.admin.url}/admin/dns` : text;
-  if (canSendMail() && site.contactEmail) await sendMail(site.contactEmail, title, body);
+  await sendAdminMail(title, body);
   await sendPush(title, body);
 }
 
