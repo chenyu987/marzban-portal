@@ -63,7 +63,8 @@ export type SiteConfig = {
     sub: Text;
     highlights?: { icon: string; title: Text; desc: Text }[];
     steps?: { title: Text; desc: Text }[];
-    faq?: { q: Text; a: Text }[];
+    // steps：答案后面接一步一步的说明，img 是 public/site/tutorial/ 下的截图名（不带 .webp，tutorialShots 关掉就不显示）
+    faq?: { q: Text; a: Text; steps?: { text: Text; img?: string }[] }[];
   };
   // 教程截图放在 public/site/tutorial/ 下（不同步到公开仓库）。true 才在教程里显示截图
   tutorialShots?: boolean;

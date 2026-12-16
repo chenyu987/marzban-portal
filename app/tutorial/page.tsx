@@ -8,6 +8,7 @@ const DOWNLOADS = site.downloads;
 import CopyRules from "./CopyRules";
 import RulesToggle from "./RulesToggle";
 import Brand from "../Brand";
+import FaqAnswer from "../FaqAnswer";
 import CustomerNav from "../CustomerNav";
 import ContactSupport from "../ContactSupport";
 import { requireCustomer } from "@/lib/session";
@@ -658,7 +659,9 @@ export default async function TutorialPage() {
               {site.landing.faq.map((f) => (
                 <details key={p(f.q)} className="collapse-arrow collapse bg-base-200/60">
                   <summary className="collapse-title font-medium">{p(f.q)}</summary>
-                  <div className="collapse-content text-sm text-base-content/70">{p(f.a)}</div>
+                  <div className="collapse-content text-sm text-base-content/70">
+                    <FaqAnswer a={p(f.a)} steps={f.steps?.map((s) => ({ text: p(s.text), img: s.img }))} shots={!!site.tutorialShots} />
+                  </div>
                 </details>
               ))}
             </div>

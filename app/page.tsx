@@ -6,6 +6,7 @@ import { formatMoney } from "@/lib/format";
 import { describePlan, forSale } from "@/lib/plans";
 import { site } from "@/site.config";
 import Brand, { Logo } from "./Brand";
+import FaqAnswer from "./FaqAnswer";
 import PricingCards, { type PricingGroup } from "./PricingCards";
 import { getT } from "@/lib/lang";
 import { groupName, periodLabel } from "@/lib/plan-text";
@@ -200,7 +201,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
             {L.faq.map((f, i) => (
               <details key={tx(f.q)} className="collapse collapse-arrow rounded-box bg-base-100 shadow-sm" open={i === 0}>
                 <summary className="collapse-title font-medium">{tx(f.q)}</summary>
-                <div className="collapse-content text-sm text-base-content/70">{tx(f.a)}</div>
+                <div className="collapse-content text-sm text-base-content/70">
+                  <FaqAnswer a={tx(f.a)} steps={f.steps?.map((s) => ({ text: tx(s.text), img: s.img }))} shots={!!site.tutorialShots} />
+                </div>
               </details>
             ))}
           </div>
