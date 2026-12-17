@@ -660,7 +660,7 @@ export default async function TutorialPage() {
                 <details key={p(f.q)} className="collapse-arrow collapse bg-base-200/60">
                   <summary className="collapse-title font-medium">{p(f.q)}</summary>
                   <div className="collapse-content text-sm text-base-content/70">
-                    <FaqAnswer a={p(f.a)} steps={f.steps?.map((s) => ({ text: p(s.text), img: s.img }))} shots={!!site.tutorialShots} />
+                    <FaqAnswer a={p(f.a)} steps={f.steps?.map((s) => ({ text: p(s.text), img: s.img, copy: s.copy }))} shots={!!site.tutorialShots} />
                   </div>
                 </details>
               ))}

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_GROUP, CLASH_RULES, clashVergeImport, hiddifyImport, detectPlatform, primaryApp, shadowrocketImport, shadowrocketQr } from "./clients";
+import { AI_RULES, AUTO_GROUP, CLASH_RULES, SHADOWROCKET_AI_RULES, clashVergeImport, hiddifyImport, detectPlatform, primaryApp, shadowrocketImport, shadowrocketQr } from "./clients";
 
 describe("客户端", () => {
+  it("Shadowrocket 的 AI 规则：一行一条、都走 AI 分组、和 Clash 的 AI 名单一样多", () => {
+    const lines = SHADOWROCKET_AI_RULES.split("\n");
+    expect(lines).toHaveLength(AI_RULES.length);
+    for (const l of lines) expect(l).toMatch(/^(DOMAIN|DOMAIN-SUFFIX),[^,\s]+,AI$/);
+    expect(lines).toContain("DOMAIN-SUFFIX,chatgpt.com,AI");
+    expect(lines).toContain("DOMAIN-SUFFIX,claude.ai,AI");
+  });
+
   it("Shadowrocket 导入链接里是订阅链接的 base64", () => {
     const url = "https://sub.example.com:8000/sub/abc";
     expect(shadowrocketImport(url, "例子.com")).toBe(`shadowrocket://add/sub://${btoa(url)}?remark=${encodeURIComponent("例子.com")}`);

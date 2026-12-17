@@ -104,6 +104,11 @@ ${[
   .join("\n")}
 `;
 
+// Shadowrocket 的订阅只带节点不带规则：常见问题里教客人建一个叫 AI 的分组，
+// 再在配置文件「编辑纯文本」里把这段贴到 [Rule] 下面一行。和 Clash 用同一份 AI 名单
+export const SHADOWROCKET_AI_GROUP = "AI";
+export const SHADOWROCKET_AI_RULES = AI_RULES.map((r) => `${r},${SHADOWROCKET_AI_GROUP}`).join("\n");
+
 
 export type Platform = "ios" | "mac" | "windows" | "android";
 

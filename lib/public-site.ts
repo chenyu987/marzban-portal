@@ -11,14 +11,15 @@ export const publicSite: PublicSite = {
   support: { wechat: site.supportWechat, email: site.contactEmail },
 };
 
-export type AuthAside = { headline: string; sub: string; highlights?: { icon: string; title: string; desc: string }[] };
+export type AuthAside = { headline?: string; sub: string; highlights?: { icon: string; title: string; desc: string }[] };
 
 // 登录、注册页左边的内容。landingPublic: false 时只放品牌名和介绍，不放卖点
 export function authAside(lang: Lang): AuthAside {
   const L = site.landingPublic === false ? undefined : site.landing;
   return {
-    headline: L ? pick(L.headline, lang) : site.brand,
-    sub: pick(L?.sub ?? site.description, lang),
+    // 品牌（图标 + 名字）由 AuthForm 自己放在最上面；首页不公开时下面只写「客户中心」，不再重复品牌名
+    headline: L ? pick(L.headline, lang) : undefined,
+    sub: L ? pick(L.sub ?? site.description, lang) : lang === "en" ? "Customer center" : "客户中心",
     highlights: L?.highlights?.slice(0, 4).map((h) => ({ icon: h.icon, title: pick(h.title, lang), desc: pick(h.desc, lang) })),
   };
 }

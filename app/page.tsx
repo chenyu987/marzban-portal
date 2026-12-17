@@ -202,7 +202,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
               <details key={tx(f.q)} className="collapse collapse-arrow rounded-box bg-base-100 shadow-sm" open={i === 0}>
                 <summary className="collapse-title font-medium">{tx(f.q)}</summary>
                 <div className="collapse-content text-sm text-base-content/70">
-                  <FaqAnswer a={tx(f.a)} steps={f.steps?.map((s) => ({ text: tx(s.text), img: s.img }))} shots={!!site.tutorialShots} />
+                  <FaqAnswer a={tx(f.a)} steps={f.steps?.map((s) => ({ text: tx(s.text), img: s.img, copy: s.copy }))} shots={!!site.tutorialShots} />
                 </div>
               </details>
             ))}

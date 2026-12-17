@@ -30,11 +30,11 @@ export default function AuthForm({ title, submitLabel, action, passwordAutoCompl
   const t = useT();
   return (
     <main className="grid min-h-screen lg:grid-cols-2">
-      {/* 左边：品牌和卖点（大屏才有）。品牌在左上角，卖点在这半边正中间 */}
+      {/* 左边：品牌和卖点（大屏才有），都在这半边正中间：大号品牌（图标 + 名字）在最上面 */}
       <aside className="brand-gradient relative hidden items-center justify-center overflow-hidden p-12 text-white lg:flex">
-        <Brand size={40} className="absolute top-12 left-12 text-2xl text-white" />
         <div className="w-full max-w-md" data-testid="auth-aside">
-          <h2 className="text-4xl leading-tight font-extrabold">{aside.headline}</h2>
+          <Brand size={56} className="text-4xl font-extrabold text-white" />
+          {aside.headline && <h2 className="mt-6 text-4xl leading-tight font-extrabold">{aside.headline}</h2>}
           <p className="mt-4 text-lg text-white/85">{aside.sub}</p>
           {aside.highlights && (
             <ul className="mt-8 grid gap-3">
